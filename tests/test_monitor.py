@@ -143,6 +143,35 @@ class MonitorTests(unittest.TestCase):
     def observe(self, seconds, **kwargs):
         return self.monitor.observe('test-vehicle', sample(seconds, **kwargs), BASE + seconds * 1000)
 
+    def test_repeated_parked_cache_with_unknown_charge_finishes_trip(self):
+        self.observe(0)
+        self.observe(20, speed=30, engine='engine_on', ready=1, km=101)
+        parked = sample(40, km=110, code=3)
+        parked['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+        parked['basicVehicleStatus']['speedValidity'] = False
+        for seconds in range(40, 681, 20):
+            self.monitor.observe('test-vehicle', parked, BASE + seconds * 1000)
+        event, = self.monitor.events()
+        self.assertEqual(event['kind'], 'trip_end')
+        self.assertEqual(event['summary']['end_time'], BASE + 40000)
+
+    def test_moving_in_drive_bounds_unknown_charge_end(self):
+        active = sample(20, charger=15, dc_lid=1)
+        active['additionalVehicleStatus']['electricVehicleStatus'].update(
+            dcChargeSts=2, dcChargePileUAct=400, dcChargePileIAct=120)
+        self.observe(0)
+        self.monitor.observe('test-vehicle', active, BASE + 20000)
+        driving = sample(60, speed=25, engine='engine_on', ready=1, km=101, code=3)
+        driving['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 3}
+        self.monitor.observe('test-vehicle', driving, BASE + 60000)
+        self.monitor.observe('test-vehicle', driving, BASE + 80000)
+        ends = [event['summary'] for event in self.monitor.events() if event['kind'] == 'charge_end']
+        end, = ends
+        self.assertEqual(end['end_evidence']['latest_end_time'], BASE + 60000)
+        self.assertIsNone(end['duration_seconds'])
+        self.assertIsNone(end['report_v2']['metrics']['duration_seconds'])
+        self.assertIsNone(self.monitor.status('test-vehicle')['charge'])
+
     def test_sampling_gap_marks_active_trip_partial_without_creating_or_deleting_events(self):
         self.observe(0)
         self.observe(20,speed=30,engine='engine_on',ready=1,km=101)

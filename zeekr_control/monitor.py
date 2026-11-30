@@ -44,7 +44,7 @@ def confirm_p_parking(trip, point, now, *, interrupted=False):
     prior = trip.get('park_confirmation')
     eligible = (trip.get('stop') is not None and point.get('gear') == 'P'
                 and point['off'] is True and point['speed'] in (None, 0)
-                and point['charging'] is False and point['km'] is not None
+                and point['charging'] is not True and point['km'] is not None
                 and point['km'] == trip['stop']['km'])
     if (not eligible or interrupted or prior and
             (not 0 <= now-prior['observed'] <= MAX_AGE
@@ -127,7 +127,9 @@ def bark_message_for(kind, data):
               'charge_end': '🔋 极氪充电结束'}
     starting = kind in ('trip_start', 'charge_start')
     when = data.get('start_time') if starting else data.get('end_time')
-    lines = [('时间：' if starting else '结束时间：') + bark_time(when)]
+    bounded_end = kind == 'charge_end' and data.get('end_evidence', {}).get('basis') == 'driving_observed'
+    time_label = '时间：' if starting else '最迟结束：' if bounded_end else '结束时间：'
+    lines = [time_label + bark_time(when)]
     soc = number(data.get('start_soc') if starting else data.get('end_soc'),0,100)
     if soc is not None:
         lines.append('当前电量：' + fmt(soc, '%'))
@@ -403,7 +405,9 @@ class Monitor:
                          and now - timestamp >= -30000)
         confirmation_cache = parking_cache and (timestamp == previous['time'] or now - timestamp > MAX_AGE)
         repeated_stop = (confirmation_cache
-                         and point['off'] is True and point['charging'] is False
+                         and point['off'] is True
+                         and (point['charging'] is False or
+                              point['charging'] is None and point.get('gear') == 'P')
                          and point.get('gear') not in ('D', 'N', 'R')
                          and point['speed'] in (None, 0) and point['km'] is not None
                          and point['km'] == trip['stop']['km'])
@@ -518,8 +522,10 @@ class Monitor:
             p_confirmed = confirm_p_parking(trip, point, now, interrupted=sampling_gap or not continuous)
         else:
             p_confirmed = False
+        driving_in_drive = point.get('gear') == 'D' and point['off'] is False and moving
+        drive_bounds_charge_end = charge is not None and point['charging'] is not False and driving_in_drive
         if charge:
-            if not continuous:
+            if not continuous or drive_bounds_charge_end:
                 charge['partial'] = True
             # Unknown or conflicting observations must break interpolation;
             # they do not independently end or restart the charge session.
@@ -541,7 +547,7 @@ class Monitor:
                 self._finish_trip(db, vehicle, trip, now, battery_capacity_kwh, profile,
                                   p_confirmed=p_confirmed)
                 trip = None
-            if point['charging'] is True and charge is None:
+            if point['charging'] is True and charge is None and not driving_in_drive:
                 charge = {'start': point, 'partial': not continuous or previous['charging'] is not False or sampling_gap,
                           'sampling_interrupted':sampling_gap,
                           'report_start': telemetry, 'samples': [telemetry], 'profile': profile,
@@ -551,7 +557,7 @@ class Monitor:
                 start_data['report_v2'] = self._report('charge_start', telemetry, telemetry, [telemetry], profile,
                     charge['partial'], start_timing=charge['start_evidence'])
                 self._event(db, vehicle, 'charge_start', start_data, now)
-            elif point['charging'] is False and charge:
+            elif charge and (point['charging'] is False or drive_bounds_charge_end):
                 data = summary(charge['start'], point, charge['partial'])
                 data['start_evidence'] = saved_start_evidence(charge, 'charge')
                 data['battery_capacity_kwh'] = battery_capacity_kwh
@@ -563,6 +569,18 @@ class Monitor:
                                                  decoder_changed=charge.get('decoder_changed', False),
                                                  start_timing=data['start_evidence'],
                                                  sampling_interrupted=charge.get('sampling_interrupted', False))
+                if drive_bounds_charge_end:
+                    data['end_evidence'] = dict(basis='driving_observed', latest_end_time=timestamp)
+                    data['duration_seconds'] = None
+                    data['report_v2']['end_evidence'] = data['end_evidence']
+                    data['report_v2']['end'] = {}
+                    metrics = data['report_v2']['metrics']
+                    metrics['duration_seconds'] = None
+                    metrics['soc_delta'] = None
+                    metrics['range_delta_km'] = None
+                    metrics['estimated_kwh'] = None
+                    data['end_soc'] = None
+                    data['soc_delta'] = None
                 self._event(db, vehicle, 'charge_end', data, now)
                 charge = None
             state.update(last=point, trip=trip, charge=charge)
