@@ -121,12 +121,15 @@ def render(kind, report, event_id, address=None, target=TARGET_BYTES, references
     address, references = address or {}, references or {}
     duration = number(m.get('duration_seconds'), 0, 366*86400)
     title = titles[kind] + ('｜部分记录' if partial else '')
-    if not starting:
+    bounded_end = kind == 'charge_end' and (report.get('end_evidence') or {}).get('basis') == 'driving_observed'
+    if not starting and not bounded_end:
         distance = number(m.get('distance_km'))
         headline = ('%s 公里 · ' % _num(distance) if trip else '')
         title += '｜' + headline + '%s 分钟' % _num(duration/60 if duration is not None else None, 0)
     core = [title, ('首次观测：'+_time(report.get('start_time')) if starting else
                     '记录区间：'+_range(report.get('start_time'), report.get('end_time')))]
+    if bounded_end:
+        core[1] = '最迟结束：' + _time(report.get('end_time')) + '（已观测到起步）'
     location = ['出发地：'+_place(address.get('start'), references.get('start'))] if trip else [
         '充电地点：'+_place(address.get('start'), references.get('start'))]
     if kind == 'trip_end':
