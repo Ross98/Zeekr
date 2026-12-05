@@ -76,12 +76,22 @@ def decode(raw, active_codes=(), stopped_codes=()):
                            and ac_voltage == 0 and ac_current == 0
                            and not ac_invalid and not dc_invalid
                            and not (speed is not None and speed > 0) and off is not False)
+    # Owner-confirmed parked observation with no charging. Residual DC voltage is allowed.
+    verified_parked_idle = (
+        code == '3' and gear == 'P' and off is True and speed in (None, 0)
+        and all(number(electric.get(key)) == 0 for key in
+                ('chargerState', 'statusOfChargerConnection'))
+        and all(number(electric.get(key)) == 2 for key in
+                ('chargeLidAcStatus', 'chargeLidDcAcStatus'))
+        and dc_status == 0 and pile_current == 0 and ac_current == 0 and ac_voltage == 0
+        and not dc_invalid
+    )
     verified_stopped = verified_dc_stopped or verified_ac_stopped
     charging = None
     # Owner-confirmed combinations take priority over generic zero codes.
     if verified_dc or verified_ac:
         charging = True
-    elif verified_stopped:
+    elif verified_stopped or verified_parked_idle:
         charging = False
     elif not dc_evidence and not dc_invalid:
         if dc_lid_open and code in set(active_codes) | {'charging', 'inprogress'}:
