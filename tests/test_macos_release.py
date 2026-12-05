@@ -305,6 +305,23 @@ class MacReleaseTests(unittest.TestCase):
         host.job.return_value={'state':'running','pid':'123','runs':'1'}
         self.assertEqual(set(macos.inspect(host)['services']),set(labels))
 
+    def test_local_only_health_checks_loopback_and_keeps_authentication_gate(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        host = object.__new__(macos.Host)
+        host.configs = {}
+        host.origin = 'https://synthetic.ts.net'
+        opener = Mock()
+        opener.open.side_effect = lambda url, **_: nullcontext(
+            SimpleNamespace(status=200 if url.endswith('/') else 401))
+        with patch.object(macos.urllib.request, 'build_opener', return_value=opener):
+            host.health(local_only=True)
+        self.assertEqual([call.args[0] for call in opener.open.call_args_list], [
+            'http://127.0.0.1:18765/',
+            'http://127.0.0.1:18765/api/state',
+            'http://127.0.0.1:18765/app.js',
+        ])
+
     def test_health_allows_legacy_watchdog_to_publish_on_next_minute(self):
         from types import SimpleNamespace
         from contextlib import nullcontext

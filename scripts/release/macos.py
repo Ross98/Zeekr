@@ -187,7 +187,7 @@ class Host:
             if self.job(label) is None:
                 subprocess.run(['launchctl','bootstrap',self.domain,str(self.agents/(label+'.plist'))],check=True)
 
-    def health(self, fresh=False):
+    def health(self, fresh=False, *, local_only=False):
         deadline = time.monotonic()+20
         while True:
             if all((self.job(label) or {}).get('state') == 'running' for label in self.configs):break
@@ -211,7 +211,10 @@ class Host:
                 require(time.monotonic() < deadline, 'Resource monitor heartbeat unavailable')
                 time.sleep(.2)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for base in ('http://127.0.0.1:18765', self.origin):
+        bases = ['http://127.0.0.1:18765']
+        if not local_only:
+            bases.append(self.origin)
+        for base in bases:
             for route, expected in [('/',200),('/api/state',401),('/app.js',401)]:
                 deadline = time.monotonic()+10
                 while True:
@@ -359,7 +362,7 @@ def preflight(host, record):
     check_hashes(Path(record['candidate']),record['candidate_hashes'])
     require(not Path(record['backup']).exists(), 'Backup already exists')
     record['ci']=ci_gate.verify_commit(record['commit'])
-    host.health()
+    host.health(local_only=record.get('local_only', False))
 
 
 def switch(link, target):
@@ -468,10 +471,12 @@ def verify_private_state(backup, current):
 def verify(host, record):
     require(str(host.active()) == record['candidate'], 'Wrong active release')
     check_hashes(host.active(),record['candidate_hashes'])
-    host.health(fresh=True);host.artwork(host.active());check_databases(host.home)
+    host.health(fresh=True, local_only=record.get('local_only', False));host.artwork(host.active());check_databases(host.home)
     require((host.data/'web-remembered.sqlite3').is_file(),'Remembered login database missing')
     preserved_sent_records(Path(record['backup'])/'state/Library/Application Support/ZeekrControl',host.data)
     verify_private_state(Path(record['backup'])/'state',host.home)
+    if record.get('local_only'):
+        print('MACOS_HTTP_SCOPE localhost-only')
     print('MACOS_SERVICE_AUTH_HASH_ARTWORK_DATA_PASS')
 
 
@@ -490,7 +495,7 @@ def rollback(host, record):
     if (Path(record['backup'])/'agents-complete').is_file():
         restore_agents(host.agents,saved)
     switch(host.base/'current',Path(record['previous']))
-    host.refresh();host.start();host.health(fresh=True);host.artwork(host.active())
+    host.refresh();host.start();host.health(fresh=True, local_only=record.get('local_only', False));host.artwork(host.active())
     print('MACOS_ROLLBACK_PASS; latest business state retained')
 
 
@@ -545,6 +550,8 @@ def main(argv=None):
         if action=='stage':
             p.add_argument('--tailscale-ip',action='store_true')
             p.add_argument('--resource-monitor',action='store_true')
+        else:
+            p.add_argument('--local-only', action='store_true', help='Check loopback HTTP/auth without Tailscale HTTPS')
     sub.add_parser('verify');sub.add_parser('rollback');sub.add_parser('password')
     args=parser.parse_args(argv)
     require(sys.platform == 'darwin' and os.geteuid() != 0,'Run locally on macOS as the launch agent user, without sudo')
@@ -553,7 +560,10 @@ def main(argv=None):
     with lock(host):
         if args.action=='prepare':prepare(host,args)
         elif args.action=='stage':stage(host,args.bundle.resolve(),args.tailscale_ip,args.resource_monitor)
-        elif args.action=='deploy':deploy(host,read(args.bundle/'.mini-ready.json'))
+        elif args.action=='deploy':
+            record = read(args.bundle/'.mini-ready.json')
+            record['local_only'] = args.local_only
+            deploy(host, record)
         elif args.action=='verify':verify(host,read(host.base/'.macos-release.json'))
         elif args.action=='rollback':rollback(host,read(host.base/'.macos-release.json'))
         else:change_password(host)
