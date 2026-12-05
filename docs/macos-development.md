@@ -55,6 +55,8 @@ python3 scripts/release/client.py macos rollback
 
 Tailscale 模式仅在指定 HTTPS Origin、回环代理连接下接收单个 `X-Forwarded-For` tailnet 地址及 `X-Forwarded-Proto: https`。拒绝重复头、多地址链、非 tailnet 地址；不读取 `X-Real-IP`。本机入口继续忽略转发头。代理必须是直连本机的 Tailscale Serve，不能在前面再接任意代理。参考 [Serve 转发头实现](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go)。
 
+Tailscale 关闭时可用 `macos deploy --bundle <准备目录>/bundle --local-only`。此模式只检查本机 HTTP 和匿名认证，并将该选择记录到发布状态，后续验证和回滚沿用。服务、候选哈希、备份及数据检查照常执行。省略该参数时同时检查 HTTPS 入口。
+
 发布状态与耗时分别记录为运行根目录 `.macos-release.json`、`.release-timings.jsonl`；候选验证记录在准备包 `macos-validation.json`。Linux 的 cgroup CPU/内存指标不用于 macOS，也不能用 macOS 测试冒充 Linux 资源限制验收。
 
 ## 资源监控

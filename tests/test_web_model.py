@@ -188,6 +188,32 @@ class WebModelTests(unittest.TestCase):
             if charger != 24:
                 self.assertEqual(self.build(data)['charging']['work_state'], '未知')
 
+    def test_owner_confirmed_code_three_idle_requires_matching_signals(self):
+        data = {
+            'basicVehicleStatus': {'engineStatus': 'engine_off'},
+            'additionalVehicleStatus': {
+                'drivingBehaviourStatus': {'gearAutoStatus': '0'},
+                'electricVehicleStatus': {
+                    'chargeSts': '3', 'chargerState': '0', 'statusOfChargerConnection': '0',
+                    'chargeLidAcStatus': '2', 'chargeLidDcAcStatus': '2', 'ptReady': '0',
+                    'dcChargeSts': '0', 'dcChargePileUAct': '352.0', 'dcChargePileIAct': '0',
+                    'chargeUAct': '0', 'chargeIAct': '0',
+                },
+            },
+        }
+        self.assertEqual(self.build(data)['charging']['value'], '未充电')
+        electric = data['additionalVehicleStatus']['electricVehicleStatus']
+        for field, value in (
+            ('dcChargePileIAct', '1'), ('chargeIAct', '1'), ('chargeIAct', None),
+            ('chargeUAct', '230'), ('chargerState', '4'), ('chargeLidAcStatus', '1'),
+            ('chargeLidDcAcStatus', '1'), ('ptReady', '1'),
+        ):
+            with self.subTest(field=field, value=value):
+                original = electric[field]
+                electric[field] = value
+                self.assertEqual(self.build(data)['charging']['value'], '未知')
+                electric[field] = original
+
     def test_calibrated_fields_preserve_unknowns_and_validity(self):
         from zeekr_control.web_model import fields_for
         from zeekr_control.vehicle_state import decode
