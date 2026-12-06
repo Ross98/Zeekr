@@ -219,6 +219,7 @@ def build_model(data, vehicle=None):
     vehicle_state = decode(data)
     charging = vehicle_state['charging']
     stopped = vehicle_state['charging_phase'] == 'stopped'
+    ac_waiting = vehicle_state['charging_phase'] == 'ac_waiting'
     dc_charging = charging is True and vehicle_state['charging_mode'] == 'dc'
     ac_charging = charging is True and vehicle_state['charging_mode'] == 'ac'
     remaining_raw = electric.get('timeToFullyCharged')
@@ -248,12 +249,13 @@ def build_model(data, vehicle=None):
                     'inside': display(climate.get('interiorTemp'), '°C', -80, 100),
                     'outside': display(climate.get('exteriorTemp'), '°C', -80, 100)},
         'lock': {'value': '已锁车' if locked else '未知', 'confirmed': locked},
-        'charging': {'value': '充电已停止' if stopped else '直流充电中' if dc_charging else '交流充电中' if ac_charging else '充电中' if charging is True else '未充电' if charging is False else '未知',
-                     'confirmed': charging is not None, 'mode': vehicle_state['charging_mode'],
+        'charging': {'value': '已插枪，等待充电' if ac_waiting else '充电已停止' if stopped else '直流充电中' if dc_charging else '交流充电中' if ac_charging else '充电中' if charging is True else '未充电' if charging is False else '未知',
+                     'confirmed': ac_waiting or charging is not None, 'mode': vehicle_state['charging_mode'],
                      'remaining_time': remaining_time,
-                     'work_state': '已停止' if stopped else '工作中' if charging is True else '空闲' if charging is False else '未知',
-                     'connection_state': '接口未提供有效连接判断',
-                     'detail': '匹配本车已观察的直流停止组合；不能仅据此判断停止原因或是否已拔枪。' if stopped else '直流口盖、充电状态与桩侧电压电流组合已核对；通用零值不代表未充电。' if dc_charging else
+                     'work_state': '等待充电' if ac_waiting else '已停止' if stopped else '工作中' if charging is True else '空闲' if charging is False else '未知',
+                     'connection_state': '已插交流充电枪' if ac_waiting else '接口未提供有效连接判断',
+                     'detail': '交流充电枪已插入，当前交流电压和电流为零。' if ac_waiting else
+                               '匹配本车已观察的直流停止组合；不能仅据此判断停止原因或是否已拔枪。' if stopped else '直流口盖、充电状态与桩侧电压电流组合已核对；通用零值不代表未充电。' if dc_charging else
                                '匹配本车交流充电实测组合，电压电流已对照本车App；连接码不单独解释。' if ac_charging else
                                '匹配充电证据；数据来自车辆云端缓存。' if charging is True else
                                '匹配未充电证据，已排除充电冲突；连接码不单独解释。' if charging is False else
