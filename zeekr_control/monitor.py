@@ -578,10 +578,11 @@ class Monitor:
                                   p_confirmed=p_confirmed)
                 trip = None
             if point['charging'] is True and charge is None and not driving_in_drive:
-                charge = {'start': point, 'partial': not continuous or previous['charging'] is not False or sampling_gap,
+                timing = start_evidence('charge', previous, point, continuous and not sampling_gap)
+                charge = {'start': point, 'partial': timing['basis'] != 'bounded',
                           'sampling_interrupted':sampling_gap,
                           'report_start': telemetry, 'samples': [telemetry], 'profile': profile,
-                          'start_evidence': start_evidence('charge', previous, point, continuous)}
+                          'start_evidence': timing}
                 start_data = summary(point, point, charge['partial'])
                 start_data['start_evidence'] = charge['start_evidence']
                 start_data['report_v2'] = self._report('charge_start', telemetry, telemetry, [telemetry], profile,

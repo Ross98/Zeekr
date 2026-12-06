@@ -44,7 +44,8 @@ def project(value=None):
 
 def build(kind, previous, point, continuous):
     previous = previous or {}
-    inactive = (previous.get('charging') is False if kind == 'charge'
+    inactive = ((previous.get('charging') is False or previous.get('charging_phase') == 'ac_waiting')
+                if kind == 'charge'
                 else previous.get('off') is True and previous.get('speed') == 0)
     return project({'version': 1, 'basis': 'bounded' if continuous and inactive else 'first_observation',
                     'first_state_time': point.get('time'), 'detected_at': point.get('observed'),

@@ -56,9 +56,11 @@ def decode(raw, active_codes=(), stopped_codes=()):
                            and not (speed is not None and speed > 0) and off is not False)
     # Owner-confirmed AC activity; DC voltage can remain after earlier DC use.
     # These codes do not independently establish connection or stop semantics.
+    ac_activity_code = (number(electric.get('chargeSts')) == 0
+                        or code == '3' and gear == 'P' and off is True)
     verified_ac = (number(electric.get('chargeLidAcStatus')) == 1
                    and number(electric.get('chargeLidDcAcStatus')) == 2
-                   and number(electric.get('chargeSts')) == 0
+                   and ac_activity_code
                    and number(electric.get('chargerState')) == 2
                    and number(electric.get('statusOfChargerConnection')) == 3
                    and dc_status == 0 and pile_current == 0
@@ -76,16 +78,18 @@ def decode(raw, active_codes=(), stopped_codes=()):
                            and ac_voltage == 0 and ac_current == 0
                            and not ac_invalid and not dc_invalid
                            and not (speed is not None and speed > 0) and off is not False)
-    # Owner-confirmed parked observation with no charging. Residual DC voltage is allowed.
-    verified_parked_idle = (
+    # Owner-confirmed parked observations. Residual DC voltage is allowed.
+    parked_zero_current = (
         code == '3' and gear == 'P' and off is True and speed in (None, 0)
-        and all(number(electric.get(key)) == 0 for key in
-                ('chargerState', 'statusOfChargerConnection'))
-        and all(number(electric.get(key)) == 2 for key in
-                ('chargeLidAcStatus', 'chargeLidDcAcStatus'))
+        and number(electric.get('chargerState')) == 0
+        and number(electric.get('chargeLidDcAcStatus')) == 2
         and dc_status == 0 and pile_current == 0 and ac_current == 0 and ac_voltage == 0
         and not dc_invalid
     )
+    ac_lid = number(electric.get('chargeLidAcStatus'))
+    connection = number(electric.get('statusOfChargerConnection'))
+    verified_parked_idle = parked_zero_current and ac_lid == 2 and connection == 0
+    verified_ac_waiting = parked_zero_current and ac_lid == 1 and connection == 1
     verified_stopped = verified_dc_stopped or verified_ac_stopped
     charging = None
     # Owner-confirmed combinations take priority over generic zero codes.
@@ -103,7 +107,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
         charging = None  # Conflicting drive-ready evidence requires calibration.
     return {'time': numeric(raw.get('updateTime'), 1, 32503680000000),
             'speed': speed, 'off': off, 'charging': charging, 'gear': gear,
-            'charging_phase': 'stopped' if verified_stopped else 'active' if charging is True else 'idle' if charging is False else 'unknown',
+            'charging_phase': 'stopped' if verified_stopped else 'active' if charging is True else 'idle' if charging is False else 'ac_waiting' if verified_ac_waiting else 'unknown',
             'charging_mode': ('dc' if verified_dc else 'ac' if verified_ac else None)
                              if charging is True else None,
             'soc': numeric(electric.get('chargeLevel'), 0, 100),

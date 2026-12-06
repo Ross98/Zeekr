@@ -48,6 +48,23 @@ class WebModelTests(unittest.TestCase):
         fields = {field['key']: field for field in model['fields']}
         self.assertEqual(fields['chargeLidAcStatus']['value'], '打开')
 
+    def test_owner_confirmed_ac_plugged_waiting_is_displayed(self):
+        from test_ac_charging import ac_sample
+        from zeekr_control.vehicle_state import decode
+        raw = ac_sample(chargeSts=3, chargerState=0, statusOfChargerConnection=1,
+                        chargeUAct=0, chargeIAct=0)
+        raw['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+        view = self.build(raw)['charging']
+        self.assertEqual(view['value'], '已插枪，等待充电')
+        self.assertTrue(view['confirmed'])
+        self.assertIsNone(decode(raw)['charging'])
+        for signal in ('chargeIAct', 'dcChargePileIAct', 'statusOfChargerConnection'):
+            electric = raw['additionalVehicleStatus']['electricVehicleStatus']
+            original = electric[signal]
+            electric[signal] = None
+            self.assertEqual(self.build(raw)['charging']['value'], '未知')
+            electric[signal] = original
+
     def test_battery_separation_unknown_enums_and_private_data(self):
         model = self.build({'vin': 'PRIVATE', 'updateTime': 1704067200000,
             'additionalVehicleStatus': {
