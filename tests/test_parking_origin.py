@@ -42,6 +42,28 @@ class ParkingOriginTests(unittest.TestCase):
             change(raw)
             db.execute('UPDATE monitor_events SET summary=? WHERE id=?',(json.dumps(raw),identity))
 
+    def test_short_trip_requires_one_saved_region_and_unbroken_parking_evidence(self):
+        from zeekr_control.parking_origin import short_trip_region_origin
+        from zeekr_control.place_regions import RegionIndex
+
+        event = dict(self.seed(), kind='trip_end', distance_km=0)
+        self.edit('current', lambda raw: raw.update(
+            distance_km=0, end_location=self.location,
+            report_v2=dict(start=dict(state_time=event['start_time'], odometer=45856),
+                           end=dict(state_time=event['end_time'], odometer=45856))))
+        region = dict(id='home', body=dict(name='已标注小区', latitude=31.21,
+                                            longitude=121.41, radius_m=100))
+        with sqlite3.connect(self.db) as db:
+            evidence = short_trip_region_origin(db, 'car', event, RegionIndex([region]))
+            self.assertEqual(evidence['source'], 'same_region_parking')
+            self.assertEqual(evidence['region_id'], 'home')
+            self.assertIsNone(short_trip_region_origin(db, 'car', event, RegionIndex([])))
+            self.assertIsNone(short_trip_region_origin(db, 'car', dict(event, distance_km=1),
+                                                       RegionIndex([region])))
+        self.edit('current', lambda raw: raw['end_location'].update(latitude=31.22))
+        with sqlite3.connect(self.db) as db:
+            self.assertIsNone(short_trip_region_origin(db, 'car', event, RegionIndex([region])))
+
     def test_matching_parked_arrival_and_unchanged_odometer_infer_origin_readonly(self):
         self.event=self.seed();before=self.db.read_bytes()
         result=self.infer()

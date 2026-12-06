@@ -131,3 +131,62 @@ def parking_origin(db, vehicle, event):
                 previous_event_id=previous_id, previous_end_time=end,
                 sampling_gap_seconds=round((start-stamp)/1000, 3),
                 arrival_distance_m=round(_distance(point, anchor), 1))
+
+
+def short_trip_region_origin(db, vehicle, event, regions, end_sample=None):
+    """Use a saved region as a label for a short move with a missing origin."""
+    from .trip_endpoints import endpoint
+
+    distance = number(event.get('distance_km'), 0, 1)
+    start, end = (number(event.get(key), 1, 32503680000000)
+                  for key in ('start_time', 'end_time'))
+    if (event.get('kind') != 'trip_end' or event.get('partial') is not False
+            or distance is None or distance >= 1 or start is None or end is None or end <= start):
+        return None
+    row = db.execute('SELECT summary FROM monitor_events WHERE vehicle=? AND id=? '
+                     'AND length(CAST(summary AS BLOB))<=?',
+                     (vehicle, event['id'], MAX_SUMMARY_BYTES)).fetchone()
+    current = _summary(row[0]) if row else {}
+    departure, arrival = (_telemetry(current, side) for side in ('start', 'end'))
+    before, after = (number(sample.get('odometer')) for sample in (departure, arrival))
+    if (departure.get('state_time') != start or arrival.get('state_time') != end
+            or before is None or after is None or not 0 <= after - before < 1):
+        return None
+    origin, destination = (_point(current.get(side + '_location')) for side in ('start', 'end'))
+    if origin is None or destination is None:
+        return None
+    matches = regions.matches(origin)
+    if len(matches) != 1:
+        return None
+    region, = matches
+    for point in (destination, end_sample[1] if end_sample else destination):
+        if [match['id'] for match in regions.matches(point)] != [region['id']]:
+            return None
+
+    previous_row = _previous_arrival(db, vehicle, event['id'], start)
+    if not previous_row:
+        return None
+    previous_id, encoded = previous_row
+    previous = _summary(encoded)
+    previous_end = number(previous.get('end_time'), 1, 32503680000000)
+    parked = _telemetry(previous, 'end')
+    if (previous.get('partial') is not False or previous_end is None
+            or not 0 < start - previous_end <= MAX_PARKING_AGE_MS
+            or parked.get('state_time') != previous_end or parked.get('off') is not True
+            or parked.get('speed') not in (None, 0) or number(parked.get('odometer')) != before
+            or trip_start_between(db, vehicle, previous_end, start)):
+        return None
+    anchor = _point(previous.get('end_location'), trusted=True)
+    sample_time = previous_end
+    if anchor is None:
+        previous_start = number(previous.get('start_time'), 1, previous_end)
+        if previous_start is None:
+            return None
+        sample = endpoint(db, vehicle, max(previous_start, previous_end-180000), previous_end, False)
+        if not sample:
+            return None
+        sample_time, anchor = sample
+    if [match['id'] for match in regions.matches(anchor)] != [region['id']]:
+        return None
+    return dict(source='same_region_parking', point=anchor, sample_time=sample_time,
+                region_id=region['id'], previous_event_id=previous_id)

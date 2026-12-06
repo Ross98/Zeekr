@@ -5,7 +5,7 @@ from .commute_tags import _distance
 from .tracks import TrackStore
 from .trip_endpoints import trip_endpoint_samples
 from .trip_place_names import cached_names
-from .parking_origin import parking_origin
+from .parking_origin import parking_origin, short_trip_region_origin
 from .parking_destination import parking_destination
 
 from .trip_place_geometry import RADIUS_M, cell, NEIGHBOURS
@@ -75,6 +75,8 @@ class TripPlaces:
 
     def query(self, vehicle, events, regions=(), include_samples=False):
         observations = [];addresses={}
+        regions = list(regions)
+        region_index = RegionIndex(regions)
         if events and self.tracks.path.exists():
             with self.tracks.connect() as db:
                 exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations'").fetchone()
@@ -100,6 +102,15 @@ class TripPlaces:
                         for side, sample in (('start',first),('end',last)):
                             if sample:
                                 observations.append(dict(event_id=event['id'],side=side,time=sample[0],point=sample[1]))
+                        if first is None and regions:
+                            inferred = short_trip_region_origin(db, vehicle, event, region_index, last)
+                            if inferred:
+                                for side, position in (('start', first), ('end', last)):
+                                    if position is None:
+                                        event[side+'_place_evidence'] = {
+                                            key: value for key, value in inferred.items() if key != 'point'}
+                                        observations.append(dict(event_id=event['id'], side=side,
+                                            time=inferred['sample_time'], point=inferred['point'], label_only=True))
         result = cluster_endpoints(observations,regions)
         assignments = result.pop('assignments')
         point_centres=result.pop('point_centres')
@@ -124,6 +135,7 @@ class TripPlaces:
                 if pair[side] is None: unknown[side] += 1
             if pair['start'] and pair['end']:
                 routes[(pair['start'],pair['end'])] += 1
+        observations = [sample for sample in observations if not sample.get('label_only')]
         result['observed_points']=[dict(latitude=s['point'][0],longitude=s['point'][1],side=s['side']) for s in observations]
         if include_samples:result['_endpoints']=observations
         return dict(result,radius_m=RADIUS_M,unknown_departures=unknown['start'],unknown_arrivals=unknown['end'],
