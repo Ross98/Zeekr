@@ -28,6 +28,23 @@ class AcChargingTests(unittest.TestCase):
         self.assertEqual(point['charging_phase'], 'active')
         self.assertIsNone(point['speed'])
 
+    def test_owner_confirmed_ac_code_three_starts_only_after_power_flows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            monitor = Monitor(Path(temporary) / 'private' / 'tracks.sqlite3')
+            waiting = ac_sample(0, chargeSts=3, chargerState=0, statusOfChargerConnection=1,
+                                chargeUAct=0, chargeIAct=0, chargeLevel=37)
+            waiting['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+            monitor.observe('synthetic-ac', waiting, BASE)
+            self.assertEqual(monitor.events(), [])
+            active = ac_sample(20, chargeSts=3, chargeUAct=206.5, chargeIAct=32.2, chargeLevel=37)
+            active['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+            monitor.observe('synthetic-ac', active, BASE + 20000)
+            monitor.observe('synthetic-ac', active, BASE + 21000)
+            start, = monitor.events()
+            self.assertEqual(start['kind'], 'charge_start')
+            self.assertEqual(start['summary']['start_soc'], 37)
+            self.assertEqual(start['summary']['report_v2']['start']['charging_mode'], 'ac')
+
     def test_confirmed_ac_combination_accepts_numeric_strings(self):
         raw = ac_sample()
         electric = raw['additionalVehicleStatus']['electricVehicleStatus']

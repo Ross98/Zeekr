@@ -56,9 +56,11 @@ def decode(raw, active_codes=(), stopped_codes=()):
                            and not (speed is not None and speed > 0) and off is not False)
     # Owner-confirmed AC activity; DC voltage can remain after earlier DC use.
     # These codes do not independently establish connection or stop semantics.
+    ac_activity_code = (number(electric.get('chargeSts')) == 0
+                        or code == '3' and gear == 'P' and off is True)
     verified_ac = (number(electric.get('chargeLidAcStatus')) == 1
                    and number(electric.get('chargeLidDcAcStatus')) == 2
-                   and number(electric.get('chargeSts')) == 0
+                   and ac_activity_code
                    and number(electric.get('chargerState')) == 2
                    and number(electric.get('statusOfChargerConnection')) == 3
                    and dc_status == 0 and pile_current == 0
