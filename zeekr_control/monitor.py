@@ -90,6 +90,36 @@ def _append_sample(activity, telemetry):
         activity['samples_truncated'] = True
 
 
+def charge_end_soc_evidence(samples, departure):
+    """Recover a measured SOC near the end of a charge closed by departure."""
+    active_index = next((index for index in range(len(samples) - 1, -1, -1)
+                         if samples[index].get('charging') is True), None)
+    if active_index is None:
+        return None
+    active = samples[active_index]
+    soc = number(active.get('soc'), 0, 100)
+    active_at = active.get('state_time')
+    departure_at = departure.get('state_time')
+    if soc is None or active_at is None or departure_at is None:
+        return None
+    odometer = active.get('odometer')
+    if active.get('charging_mode') in ('ac', 'dc') and odometer is not None:
+        for sample in samples[active_index + 1:]:
+            sampled_at = sample.get('state_time')
+            signals = sample.get('charging_parameters') or {}
+            if (sampled_at is not None and 0 < sampled_at - active_at <= MAX_AGE
+                    and sampled_at < departure_at and sample.get('off') is True
+                    and sample.get('speed') in (None, 0) and sample.get('odometer') == odometer
+                    and sample.get('soc') == soc and sample.get('charging') is not True
+                    and all(signals.get(key) == 0 for key in (
+                        'chargerState', 'statusOfChargerConnection', 'dcChargeSts',
+                        'dcChargePileIAct', 'chargeUAct', 'chargeIAct'))):
+                return soc, sampled_at, 'matching_last_charging_and_first_zero_current'
+    if 0 < departure_at - active_at <= MAX_AGE and departure.get('soc') == soc:
+        return soc, active_at, 'matching_last_charging_and_departure'
+    return None
+
+
 def summary(start, end, partial=False):
     distance = end['km'] - start['km'] if end['km'] is not None and start['km'] is not None else None
     if distance is not None and distance < 0:
@@ -581,6 +611,17 @@ class Monitor:
                     metrics['estimated_kwh'] = None
                     data['end_soc'] = None
                     data['soc_delta'] = None
+                    if (continuous and not charge.get('sampling_interrupted')
+                            and not charge.get('decoder_changed')):
+                        soc_evidence = charge_end_soc_evidence(samples, telemetry)
+                        if soc_evidence:
+                            soc, sampled_at, basis = soc_evidence
+                            data['end_soc'] = soc
+                            data['report_v2']['end']['soc'] = soc
+                            data['end_evidence'].update(soc_observed_at=sampled_at, soc_basis=basis)
+                            if data['start_soc'] is not None and soc >= data['start_soc']:
+                                data['soc_delta'] = round(soc - data['start_soc'], 3)
+                                metrics['soc_delta'] = data['soc_delta']
                 self._event(db, vehicle, 'charge_end', data, now)
                 charge = None
             state.update(last=point, trip=trip, charge=charge)

@@ -119,6 +119,30 @@ class AcChargingTests(unittest.TestCase):
                     raw = ac_sample(**dict(finished, **{key: value}))
                     self.assertIsNone(decode(raw)['charging'])
 
+    def test_ac_zero_current_sample_preserves_soc_when_departure_soc_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'private' / 'tracks.sqlite3'
+            monitor = Monitor(path)
+            monitor.observe('synthetic-ac', sample(0, soc=53), BASE)
+            monitor.observe('synthetic-ac', ac_sample(20, chargeLevel=53), BASE + 20000)
+            monitor.observe('synthetic-ac', ac_sample(40, chargeLevel=54), BASE + 40000)
+            parked = ac_sample(60, chargeLevel=54, chargeSts=3, chargerState=0,
+                               statusOfChargerConnection=0, chargeIAct=0, chargeUAct=0)
+            self.assertIsNone(decode(parked)['charging'])
+            monitor.observe('synthetic-ac', parked, BASE + 60000)
+            driving = sample(80, soc=53, speed=12, engine='engine_on', ready=1, km=101, code=3)
+            driving['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 3}
+            monitor.observe('synthetic-ac', driving, BASE + 80000)
+            monitor.observe('synthetic-ac', driving, BASE + 81000)
+
+            from zeekr_control.usage_events import UsageEvents
+            rows = UsageEvents(path).between('synthetic-ac', BASE, BASE + 100000)['events']
+            ended, = [row for row in rows if row['kind'] == 'charge_end']
+            self.assertEqual((ended['charge_mode'], ended['start_soc'], ended['end_soc'],
+                              ended['soc_delta']), ('ac', 53, 54, 1))
+            self.assertTrue(ended['partial'])
+            self.assertIsNone(ended['duration_seconds'])
+
     def test_confirmed_ac_finished_state_ends_session_once(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'private' / 'tracks.sqlite3'

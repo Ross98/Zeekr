@@ -139,6 +139,8 @@ def render(kind, report, event_id, address=None, target=TARGET_BYTES, references
     a, b = number(start.get('soc'), 0, 100), number(end.get('soc'), 0, 100)
     core.append('当前电量：%s%%' % _num(a) if starting else
                 '电量：%s%% → %s%%' % (_num(a), _num(b)))
+    if bounded_end and b is not None:
+        core[-1] += '（停充前后观测）'
     if not starting and a is not None and b is not None:
         change = b-a
         core[-1] += '（%s%s 个百分点）' % ('增加 ' if change >= 0 else '消耗 ', _num(abs(change)))
