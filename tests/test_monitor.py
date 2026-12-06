@@ -168,9 +168,30 @@ class MonitorTests(unittest.TestCase):
         ends = [event['summary'] for event in self.monitor.events() if event['kind'] == 'charge_end']
         end, = ends
         self.assertEqual(end['end_evidence']['latest_end_time'], BASE + 60000)
+        self.assertEqual(end['end_evidence']['soc_observed_at'], BASE + 20000)
+        self.assertEqual(end['end_soc'], 80)
+        self.assertEqual(end['report_v2']['end'], {'soc': 80})
         self.assertIsNone(end['duration_seconds'])
         self.assertIsNone(end['report_v2']['metrics']['duration_seconds'])
         self.assertIsNone(self.monitor.status('test-vehicle')['charge'])
+
+    def test_zero_current_sample_preserves_charge_soc_before_departure(self):
+        self.observe(0)
+        def dc(seconds, soc, charger, dc_status, amps):
+            raw = sample(seconds, soc=soc, code=3, charger=charger, dc_lid=1)
+            raw['additionalVehicleStatus']['electricVehicleStatus'].update(
+                dcChargeSts=dc_status, dcChargePileUAct=394.5, dcChargePileIAct=amps)
+            self.monitor.observe('test-vehicle', raw, BASE + seconds * 1000)
+        dc(20, 30, 24, 12, 210.6)
+        dc(40, 73, 24, 12, 210.6)
+        dc(63, 73, 0, 0, 0)
+        driving = sample(80, soc=72, speed=12, engine='engine_on', ready=1, km=101, code=3)
+        driving['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 3}
+        self.monitor.observe('test-vehicle', driving, BASE + 80000)
+        end, = [event['summary'] for event in self.monitor.events() if event['kind'] == 'charge_end']
+        self.assertEqual((end['start_soc'], end['end_soc'], end['soc_delta']), (30, 73, 43))
+        self.assertEqual(end['end_evidence']['soc_observed_at'], BASE + 63000)
+        self.assertIsNone(end['duration_seconds'])
 
     def test_sampling_gap_marks_active_trip_partial_without_creating_or_deleting_events(self):
         self.observe(0)
