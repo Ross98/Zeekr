@@ -139,6 +139,15 @@ def resolve(db, vehicle, event, *, regions=None):
         raw=_summary(row[0]) if row else {}
         candidate=reference_candidate(raw,event)
         if candidate:result['reference_candidate']=candidate
+        named_reference = raw.get('start_location_reference')
+        if (candidate is None and isinstance(named_reference, dict)
+                and named_reference.get('source') == 'saved_place'
+                and named_reference.get('position_source') == 'historical'):
+            candidate = reference_candidate(
+                dict(raw, start_location_reference=named_reference.get('position_reference')), event)
+            if candidate:
+                candidate['region_id'] = named_reference.get('region_id')
+                result['reference_candidate'] = candidate
         reference=_saved_reference(db,vehicle,event,raw)
         if reference:return reference
         inferred=_stationary_between(db,vehicle,event,regions)

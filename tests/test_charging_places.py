@@ -294,6 +294,48 @@ class ChargingPlaceTests(unittest.TestCase):
         row=self.review().query('owner','car','2026-09-01',now=self.now)['records'][0]
         self.assertTrue(row['place_unlocated']);self.assertNotIn('latitude',json.dumps(row))
 
+    def test_notification_reference_reuses_trip_region_label_without_map_point(self):
+        start = day_bounds('2026-09-15')[0] + 8 * 3600000
+        loc = dict(valid=True, trusted=True, plottable=True,
+                   coordinate_system='WGS84（社区解释）', latitude=31.2, longitude=121.4)
+        ref = dict(location=loc, state_time=start-120000, observed_time=start-119000,
+                   age_seconds=120)
+        named = dict(source='saved_place', side='start', region_id='region',
+                     position_source='historical', position_reference=ref)
+        self.charge(start_location_reference=named, start_location=dict(loc, trusted=False))
+        places = self.review().places
+        places.store.change('owner', 'car', 'place_names', 'save', 'region',
+                            dict(name='历史园区', latitude=31.2, longitude=121.4,
+                                 radius_m=150, shape='circle'), 0)
+        detail = self.detail()
+        self.assertEqual(detail['name'], '历史园区')
+        self.assertEqual(detail['name_source'], 'named_reference')
+        self.assertIsNone(detail['location'])
+        self.assertEqual(detail['reference_candidate']['age_seconds'], 120)
+        row = self.review().query('owner', 'car', '2026-09-01', now=self.now)['records'][0]
+        self.assertTrue(row['place_reference'])
+        self.assertTrue(row['place_unlocated'])
+
+    def test_precharge_reference_prefers_saved_region_to_generic_address(self):
+        start = day_bounds('2026-09-15')[0] + 8 * 3600000
+        location = dict(valid=True, trusted=True, plottable=True,
+                        coordinate_system='WGS84（社区解释）', latitude=31.2, longitude=121.4)
+        reference = dict(location=location, state_time=start-120000,
+                         observed_time=start-119000, age_seconds=120)
+        self.charge(start_location_reference=reference,
+                    start_location=dict(location, trusted=False), start_address='通用道路名')
+        places = self.review().places
+        places.store.change('owner', 'car', 'place_names', 'save', 'region',
+                            dict(name='已标注园区', latitude=31.2, longitude=121.4,
+                                 radius_m=150, shape='circle'), 0)
+        detail = self.detail()
+        self.assertEqual(detail['name'], '已标注园区')
+        self.assertIsNone(detail['location'])
+        self.charge('far', start_location_reference=reference,
+                    start_location=dict(location, latitude=31.202, trusted=False))
+        self.assertEqual(places.detail('owner', 'car', 'far')['name'], '地点未知')
+        self.assertEqual(places.detail('other', 'car', 'charge')['name'], '地点未知')
+
     def test_preview_is_readonly_save_requires_exact_proposal_and_revision(self):
         start=self.charge();self.observe(start);places=self.review().places;p=self.proposal()
         plan=places.preview('owner','car',p);self.assertEqual(plan['affected_count'],1)

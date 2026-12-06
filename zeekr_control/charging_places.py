@@ -45,7 +45,18 @@ class ChargingPlaces:
         if nearby:place['address_label']=min(nearby,key=lambda r:_distance(naming_point,r['point']))['label']
         named=TripPlaceNames(self.store).apply(owner,vehicle,dict(places=[place]),CommuteTags(self.store,self.events.path).rule(owner,vehicle))['places'][0]
         if not point:
-            result['reference_candidate']['name']=named['label'];return result
+            candidate['name'] = named['label']
+            region_id = candidate.get('region_id')
+            distance = candidate['boundary_distance_m']
+            reference_matches = (
+                distance is not None and distance <= RADIUS_M
+                and (region_id is None or named['manual_name_id'] == region_id)
+            ) or (
+                distance is None and region_id is not None and named['manual_name_id'] == region_id
+            )
+            if named['name_source'] == 'manual' and reference_matches:
+                result.update(name=named['label'], name_source='named_reference')
+            return result
         result.update(name=named['label'],name_source=named['name_source'] if named['name_source']!='reference' else 'unknown',
                       group_key='named:'+named['manual_name_id'] if named.get('manual_name_id') else None)
         return result
@@ -158,7 +169,7 @@ class ChargingPlaces:
                 if match:key=match[0]
                 else:key='site:'+_key('%.6f,%.6f'%point);anchors.append((key,point))
             if not key:key='unlocated'
-            row.update(place_label=r['name'],place_source=r['name_source'],place_reference=r['reference'] and point is not None,
+            row.update(place_label=r['name'],place_source=r['name_source'],place_reference=r['name_source']=='named_reference' or (r['reference'] and point is not None),
                        place_key=key,place_unlocated=point is None,station_name=r['station_name'],station_source=r['station_source'],
                        location_quality=r['evidence']['source'])
         return self.summary(records)

@@ -43,7 +43,26 @@ class AcChargingTests(unittest.TestCase):
             start, = monitor.events()
             self.assertEqual(start['kind'], 'charge_start')
             self.assertEqual(start['summary']['start_soc'], 37)
+            self.assertEqual(start['summary']['start_evidence']['basis'], 'bounded')
+            self.assertEqual(start['summary']['start_evidence']['earliest_time'], BASE)
+            self.assertFalse(start['summary']['partial'])
             self.assertEqual(start['summary']['report_v2']['start']['charging_mode'], 'ac')
+
+    def test_waiting_cancel_and_waiting_during_a_charge_create_no_extra_events(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            monitor = Monitor(Path(temporary) / 'private' / 'tracks.sqlite3')
+            def waiting(seconds):
+                raw = ac_sample(seconds, chargeSts=3, chargerState=0,
+                                statusOfChargerConnection=1, chargeUAct=0, chargeIAct=0)
+                raw['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+                return raw
+            for raw in (waiting(0), sample(20), waiting(40)):
+                monitor.observe('synthetic-ac', raw, raw['updateTime'])
+            self.assertEqual(monitor.events(), [])
+
+            for raw in (ac_sample(60), waiting(80), ac_sample(100)):
+                monitor.observe('synthetic-ac', raw, raw['updateTime'])
+            self.assertEqual([event['kind'] for event in monitor.events()], ['charge_start'])
 
     def test_confirmed_ac_combination_accepts_numeric_strings(self):
         raw = ac_sample()
