@@ -127,6 +127,33 @@ class AcChargingTests(unittest.TestCase):
             self.assertIsNotNone(monitor.status('synthetic-ac')['charge'])
             self.assertIsNone(decode(ac_sample(chargeIAct=0))['charging'])
 
+    def test_ac_full_with_gun_inserted_ends_once(self):
+        from zeekr_control.web_model import build_model
+
+        full = ac_sample(60, chargeLevel=100, chargeSts=3, chargerState=4,
+                         statusOfChargerConnection=2, chargeUAct=0, chargeIAct=0)
+        full['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+        with tempfile.TemporaryDirectory() as temporary:
+            monitor = Monitor(Path(temporary) / 'private' / 'tracks.sqlite3')
+            monitor.observe('synthetic-ac', ac_sample(0, chargeLevel=99), BASE)
+            still_active = ac_sample(20, chargeLevel=100)
+            self.assertIs(decode(still_active)['charging'], True)
+            monitor.observe('synthetic-ac', still_active, BASE + 20000)
+            monitor.observe('synthetic-ac', full, BASE + 60000)
+            full['updateTime'] = BASE + 80000
+            monitor.observe('synthetic-ac', full, BASE + 80000)
+            end, = [event for event in monitor.events() if event['kind'] == 'charge_end']
+            self.assertEqual(end['summary']['end_soc'], 100)
+            self.assertIsNone(monitor.status('synthetic-ac')['charge'])
+        self.assertEqual(build_model(full)['charging']['value'], '充电已停止')
+        electric = full['additionalVehicleStatus']['electricVehicleStatus']
+        for signal, value in (('chargeLevel', 99), ('chargeIAct', 1), ('chargerState', 2)):
+            with self.subTest(signal=signal):
+                original = electric[signal]
+                electric[signal] = value
+                self.assertIsNone(decode(full)['charging'])
+                electric[signal] = original
+
     def test_owner_confirmed_ac_finished_combination_is_stopped(self):
         raw = ac_sample(chargerState=4, statusOfChargerConnection=1,
                         chargeUAct=0, chargeIAct=0)
