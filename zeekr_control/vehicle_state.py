@@ -41,8 +41,12 @@ def decode(raw, active_codes=(), stopped_codes=()):
     ac_invalid = any(electric.get(k) is not None and value is None for k, value in (
         ('chargeUAct', ac_voltage), ('chargeIAct', ac_current)))
     ac_evidence = ac_current is not None and ac_current != 0
+    code_three_parked = code == '3' and gear == 'P' and off is True
+    dc_activity_code = (number(electric.get('chargeSts')) == 0
+                        or (code_three_parked and ac_current == 0 and ac_voltage == 0
+                            and not ac_invalid and not dc_invalid))
     verified_dc_15_2 = (number(electric.get('chargeLidAcStatus')) == 2
-                        and number(electric.get('chargeSts')) == 0
+                        and dc_activity_code
                         and number(electric.get('chargerState')) == 15
                         and number(electric.get('statusOfChargerConnection')) == 0
                         and dc_status == 2)
@@ -57,7 +61,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
     # Owner-confirmed AC activity; DC voltage can remain after earlier DC use.
     # These codes do not independently establish connection or stop semantics.
     ac_activity_code = (number(electric.get('chargeSts')) == 0
-                        or code == '3' and gear == 'P' and off is True)
+                        or code_three_parked)
     verified_ac = (number(electric.get('chargeLidAcStatus')) == 1
                    and number(electric.get('chargeLidDcAcStatus')) == 2
                    and ac_activity_code
