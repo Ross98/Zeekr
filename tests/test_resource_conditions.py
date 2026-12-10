@@ -10,6 +10,20 @@ from test_resource_monitor import healthy
 
 
 class ConditionTests(unittest.TestCase):
+    def test_disabled_https_retires_only_the_remote_incident(self):
+        for now in (1000, 1060, 1120):
+            self.monitor.tick(healthy(endpoints={'local': True, 'https': False}), now)
+        self.sender.assert_called_once()
+        state = self.monitor.tick(healthy(endpoints={'local': True}, remote_https_enabled=False), 1180)
+        self.assertEqual(state['incident'], '')
+        self.assertNotIn('endpoint:https', state['conditions'])
+        self.sender.assert_called_once()
+
+        for now in (1240, 1300, 1360):
+            state = self.monitor.tick(healthy(endpoints={'local': False}, remote_https_enabled=False), now)
+        self.assertEqual(state['incident'], 'endpoint:local=critical')
+        self.assertEqual(self.sender.call_count, 2)
+
     def test_resource_projection_isolates_invalid_numeric_reference_values(self):
         from zeekr_control.resource_monitor import resource_status
         for value in (10**400,True,-1,[],{'private':'PRIVATE-RESOURCE'}):

@@ -251,12 +251,13 @@ def resource_status(root, now=None):
 
 
 class NativeSampler:
-    def __init__(self, run=native, host_reader=host_cpu_ticks, probe=probe_origin, origin_reader=configured_origin,usage_reader=process_cpu,collection_reader=None):
+    def __init__(self, run=native, host_reader=host_cpu_ticks, probe=probe_origin, origin_reader=configured_origin,usage_reader=process_cpu,collection_reader=None,*,remote_https_enabled=True):
         self.run=run;self.previous=None;self.checked=None
         self.host_reader=host_reader;self.host_previous=None;self.host_checked=None
         self.probe=probe;self.origin_reader=origin_reader
         self.usage_reader=usage_reader
         self.collection_reader=collection_reader
+        self.remote_https_enabled=remote_https_enabled
 
     def measure(self):
         sample=dict(collector_pid=os.getpid(),host_cpu_percent=None,memory_pressure=None,app_cpu_percent=None,
@@ -297,8 +298,10 @@ class NativeSampler:
         except (ValueError,OSError,subprocess.SubprocessError):
             self.previous=None;self.checked=None;sample['sample_errors'].append('processes')
         sample['endpoints']={'local':self.probe('http://127.0.0.1:18765')}
-        try:sample['endpoints']['https']=self.probe(self.origin_reader())
-        except (OSError,ValueError,KeyError,TypeError):sample['endpoints']['https']=False
+        sample['remote_https_enabled'] = self.remote_https_enabled
+        if self.remote_https_enabled:
+            try:sample['endpoints']['https']=self.probe(self.origin_reader())
+            except (OSError,ValueError,KeyError,TypeError):sample['endpoints']['https']=False
         if self.collection_reader is not None:
             try:sample['collection_health']=self.collection_reader()
             except Exception:sample['collection_health']=None
@@ -385,7 +388,12 @@ class ResourceHealth:
             return state
         if state.get('notification_state')=='sending':state['notification_state']='uncertain'
         self.migrate(state)
-        if state.get('notification_scope') != 'zeekr-service-v1':
+        records = state['conditions']
+        retired_https = False
+        if sample.get('remote_https_enabled') is False:
+            retired_https = records.pop('endpoint:https', None) is not None
+            records.pop('sensor:endpoint:https', None)
+        if retired_https or state.get('notification_scope') != 'zeekr-service-v1':
             # Retire removed causes without a false recovery, stale retry or
             # daily reminder. Preserve delivery outcomes for retained incidents.
             state.update(notification_scope='zeekr-service-v1', incident=signature(state['conditions']),
@@ -450,7 +458,8 @@ def main(argv=None):
     if args.inspect:
         print(json.dumps(monitor.cached(),ensure_ascii=False,indent=2));return
     if sys.platform!='darwin':raise ValueError('Native resource monitor requires macOS')
-    sampler=NativeSampler(collection_reader=lambda:collection_health(args.root))
+    sampler=NativeSampler(collection_reader=lambda:collection_health(args.root),
+                          remote_https_enabled=os.environ.get('ZEEKR_RESOURCE_REMOTE_HTTPS') == '1')
     if args.sample:
         print(json.dumps(sampler.measure(),ensure_ascii=False,indent=2));return
     stop=threading.Event()

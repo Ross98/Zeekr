@@ -531,6 +531,22 @@ class MonitorTests(unittest.TestCase):
         self.monitor.observe('test-vehicle', sample(1860, soc=53), BASE + 1860000)
         self.assertEqual(len(self.monitor.events()), 2)
 
+    def test_owner_confirmed_dc_code_three_starts_only_with_parked_power(self):
+        from zeekr_control.monitor import decode
+
+        self.observe(0, soc=64)
+        active = sample(20, soc=64, code=3, charger=15, dc_lid=1)
+        active['additionalVehicleStatus']['drivingBehaviourStatus'] = {'gearAutoStatus': 0}
+        electric = active['additionalVehicleStatus']['electricVehicleStatus']
+        electric.update(dcChargeSts=2, dcChargePileUAct=385.7, dcChargePileIAct=204.5)
+        self.assertEqual(decode(active)['charging_mode'], 'dc')
+        self.monitor.observe('test-vehicle', active, BASE + 20000)
+        self.monitor.observe('test-vehicle', active, BASE + 21000)
+        event, = self.monitor.events()
+        self.assertEqual((event['kind'], event['summary']['start_soc']), ('charge_start', 64))
+        electric['dcChargePileIAct'] = 0
+        self.assertIsNot(decode(active)['charging'], True)
+
     def test_dc_15_2_requires_complete_evidence(self):
         from zeekr_control.monitor import decode
         raw = sample(0, charger=15, dc_lid=1)

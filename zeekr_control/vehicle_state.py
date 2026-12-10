@@ -41,8 +41,12 @@ def decode(raw, active_codes=(), stopped_codes=()):
     ac_invalid = any(electric.get(k) is not None and value is None for k, value in (
         ('chargeUAct', ac_voltage), ('chargeIAct', ac_current)))
     ac_evidence = ac_current is not None and ac_current != 0
+    code_three_parked = code == '3' and gear == 'P' and off is True
+    dc_activity_code = (number(electric.get('chargeSts')) == 0
+                        or (code_three_parked and ac_current == 0 and ac_voltage == 0
+                            and not ac_invalid and not dc_invalid))
     verified_dc_15_2 = (number(electric.get('chargeLidAcStatus')) == 2
-                        and number(electric.get('chargeSts')) == 0
+                        and dc_activity_code
                         and number(electric.get('chargerState')) == 15
                         and number(electric.get('statusOfChargerConnection')) == 0
                         and dc_status == 2)
@@ -57,7 +61,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
     # Owner-confirmed AC activity; DC voltage can remain after earlier DC use.
     # These codes do not independently establish connection or stop semantics.
     ac_activity_code = (number(electric.get('chargeSts')) == 0
-                        or code == '3' and gear == 'P' and off is True)
+                        or code_three_parked)
     verified_ac = (number(electric.get('chargeLidAcStatus')) == 1
                    and number(electric.get('chargeLidDcAcStatus')) == 2
                    and ac_activity_code
@@ -69,11 +73,16 @@ def decode(raw, active_codes=(), stopped_codes=()):
                    and not ac_invalid and not dc_invalid)
     # Owner-confirmed completed AC combination. Residual DC voltage is not
     # activity evidence when both measured currents and AC voltage are zero.
+    soc = numeric(electric.get('chargeLevel'), 0, 100)
+    connection = number(electric.get('statusOfChargerConnection'))
+    ac_stop_codes = (
+        number(electric.get('chargeSts')) == 0 and connection == 1
+        or code == '3' and connection == 2 and soc == 100 and gear == 'P' and off is True
+    )
     verified_ac_stopped = (number(electric.get('chargeLidAcStatus')) == 1
                            and number(electric.get('chargeLidDcAcStatus')) == 2
-                           and number(electric.get('chargeSts')) == 0
+                           and ac_stop_codes
                            and number(electric.get('chargerState')) == 4
-                           and number(electric.get('statusOfChargerConnection')) == 1
                            and dc_status == 0 and pile_current == 0
                            and ac_voltage == 0 and ac_current == 0
                            and not ac_invalid and not dc_invalid
@@ -87,7 +96,6 @@ def decode(raw, active_codes=(), stopped_codes=()):
         and not dc_invalid
     )
     ac_lid = number(electric.get('chargeLidAcStatus'))
-    connection = number(electric.get('statusOfChargerConnection'))
     verified_parked_idle = parked_zero_current and ac_lid == 2 and connection == 0
     verified_ac_waiting = parked_zero_current and ac_lid == 1 and connection == 1
     verified_stopped = verified_dc_stopped or verified_ac_stopped
@@ -110,7 +118,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
             'charging_phase': 'stopped' if verified_stopped else 'active' if charging is True else 'idle' if charging is False else 'ac_waiting' if verified_ac_waiting else 'unknown',
             'charging_mode': ('dc' if verified_dc else 'ac' if verified_ac else None)
                              if charging is True else None,
-            'soc': numeric(electric.get('chargeLevel'), 0, 100),
+            'soc': soc,
             'km': numeric(maintenance.get('odometer')),
             'signals': {k: str(electric.get(k, '缺失'))[:40] for k in
                         ('chargeSts', 'chargerState', 'statusOfChargerConnection', 'ptReady',
