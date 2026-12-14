@@ -7,6 +7,7 @@ from .usage_events import UsageEvents
 from .usage_reports import period_window
 from .commute_tags import CommuteTags
 from .trip_places import TripPlaces
+from .trip_charge_labels import ADJACENCY_MS, adjacent_charge_labels
 from .trip_place_names import TripPlaceNames, interpret_place
 from .place_tag_rules import PlaceTagRules
 
@@ -87,11 +88,16 @@ class TripTags:
 
     def query(self,owner,vehicle,date,guard=None):
         window=period_window('month',date)
-        events=[row for row in self.events.between(vehicle,window['start'],window['end'])['events'] if row['kind']=='trip_end']
+        history=self.events.between(vehicle,max(0,window['start']-ADJACENCY_MS-1),
+                                    window['end']+ADJACENCY_MS+1,overlap=True)['events']
+        events=[row for row in history if row['kind']=='trip_end'
+                and window['start']<=row['end_time']<window['end']]
+        charges=[row for row in history if row['kind']=='charge_end']
         place_statistics=self.place_names.apply(owner,vehicle,self.places.query(vehicle,events,self.place_names.regions(owner,vehicle)),self.commute.rule(owner,vehicle))
         places={p['id']:p for p in place_statistics['places']}
         corrections=self.store.read(owner,vehicle,'place_corrections')
         corrections['_regions']=self.place_names.regions(owner,vehicle)
+        charge_labels=adjacent_charge_labels(self.store,self.events,vehicle,owner,events,charges)
         saved=self.store.read(owner,vehicle,'tags')
         annotations={r['body']['event_id']:r for r in saved['records']}
         automatic=self.commute.decisions(owner,vehicle,events,guard=guard)
@@ -101,6 +107,8 @@ class TripTags:
             event['resolved_places']={}
             for side in ('start','end'):
                 resolved=interpret_place(owner,vehicle,places.get(event.get(side+'_place')),event['id'],side,corrections)
+                if resolved['decision']=='unresolved':
+                    resolved=charge_labels.get((event['id'],side),resolved)
                 event['resolved_places'][side]={k:v for k,v in resolved.items() if k not in ('latitude','longitude')}
             if event.get('record_source')=='manual_completion':
                 from .mileage_gaps import MileageGaps
