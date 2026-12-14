@@ -58,9 +58,9 @@ class ChargingPlaces:
                 if named['name_source'] == 'manual' and reference_matches:
                     result.update(name=named['label'], name_source='named_reference')
                     return result
-            if result.get('boundary_region_name'):
-                result.update(name=result['boundary_region_name'], name_source='named_reference')
-                result['evidence']['source'] = 'saved_region_boundaries'
+            if result.get('saved_region_name'):
+                result.update(name=result['saved_region_name'], name_source='named_reference')
+                result['evidence']['source'] = result['saved_region_source']
             return result
         result.update(name=named['label'],name_source=named['name_source'] if named['name_source']!='reference' else 'unknown',
                       group_key='named:'+named['manual_name_id'] if named.get('manual_name_id') else None)

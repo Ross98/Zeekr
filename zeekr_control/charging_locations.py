@@ -143,16 +143,64 @@ def _boundary_region(db, vehicle, event, raw, regions):
     return first[0]
 
 
+def _sampled_region_before_trip(db, vehicle, event, raw, regions, references):
+    """Use an agreed venue name when a trusted departure corroborates charge samples."""
+    if regions is None or len(references) < 3:
+        return None
+    start, end = event['start_time'], event['end_time']
+    if end <= start or references[0][0] - start > 180000 or end - references[-1][0] > 360000:
+        return None
+    anchor = references[0][1]
+    matches = regions.matches(anchor)
+    if len(matches) != 1:
+        return None
+    region, = matches
+    points = [point for _, point in references]
+    points.extend(point for side in ('start', 'end') if (point := _point(raw.get(side + '_location'))))
+    for point in points:
+        if (_distance(point, anchor) > RADIUS_M
+                or [r['id'] for r in regions.matches(point)] != [region['id']]):
+            return None
+    next_trip = db.execute(
+        "SELECT id, json_extract(summary,'$.start_time') AS start, "
+        "json_extract(summary,'$.end_time') AS end FROM monitor_events "
+        "WHERE vehicle=? AND kind='trip_end' AND " + visible_clause(db) +
+        " AND CASE WHEN length(CAST(summary AS BLOB))<=? AND json_valid(summary) THEN "
+        "json_type(summary,'$.start_time') IN ('integer','real') "
+        "AND json_extract(summary,'$.start_time') BETWEEN ? AND ? ELSE 0 END "
+        "ORDER BY start, id LIMIT 1",
+        (vehicle, MAX_SUMMARY_BYTES, end, end + 10800000)).fetchone()
+    if next_trip is None:
+        return None
+    identity, departure, arrival = next_trip
+    arrival = number(arrival, departure + 1, 32503680000000)
+    if arrival is None:
+        return None
+    first, last = trip_endpoint_samples(db, vehicle, departure, arrival)
+    if (not first or (last and first[0] == last[0])
+            or _distance(first[1], anchor) > RADIUS_M
+            or [r['id'] for r in regions.matches(first[1])] != [region['id']]
+            or trip_movement_between(db, vehicle, start, departure, exclude_event_ids=(identity,))):
+        return None
+    return region
+
+
 def resolve(db, vehicle, event, *, regions=None):
     """Fixed-anchor clusters prevent drift chaining across distinct sites."""
-    start,end=event.get('start_time'),event['end_time'];samples=[];truncated=False
+    start,end=event.get('start_time'),event['end_time'];samples=[];references=[];truncated=False
     if start is not None and start<=end and db.execute("SELECT 1 FROM sqlite_master WHERE name='observations'").fetchone():
         rows=db.execute('SELECT state_time,observed_time,CASE WHEN length(CAST(location AS BLOB))<=8192 THEN location END FROM observations WHERE vehicle=? AND state_time>=? AND state_time<=? ORDER BY state_time,observed_time DESC,id DESC LIMIT ?', (vehicle,start,end,MAX_SAMPLES+1)).fetchall()
-        truncated=len(rows)>MAX_SAMPLES;seen=set()
+        truncated=len(rows)>MAX_SAMPLES;seen=set();reference_times=set()
         for stamp,observed,encoded in rows[:MAX_SAMPLES]:
-            check_cancelled();raw=_summary(encoded);point=_point(raw,trusted=True)
-            if point and _fresh(stamp,observed) and stamp not in seen:
+            check_cancelled()
+            raw = _summary(encoded)
+            point = _point(raw)
+            if point is None or not _fresh(stamp,observed):
+                continue
+            if raw.get('trusted') is True and stamp not in seen:
                 samples.append(dict(time=stamp,point=point));seen.add(stamp)
+            elif raw.get('trusted') is not True and stamp not in reference_times:
+                references.append((stamp,point));reference_times.add(stamp)
     evidence=dict(source='unknown',sample_count=len(samples),outlier_count=0,truncated=truncated)
     result=dict(point=None,samples=samples,reference=True,evidence=evidence)
     if truncated:evidence['source']='sample_limit';return result
@@ -180,8 +228,13 @@ def resolve(db, vehicle, event, *, regions=None):
             if point and stamp is not None:samples.append(dict(time=stamp,point=point))
         if not samples:
             region = _boundary_region(db, vehicle, event, raw, regions)
+            source = 'saved_region_boundaries'
+            if region is None and 'reference_candidate' not in result:
+                region = _sampled_region_before_trip(db, vehicle, event, raw, regions, references)
+                source = 'saved_region_next_trip'
             if region:
-                result['boundary_region_name'] = region['body']['name']
+                result['saved_region_name'] = region['body']['name']
+                result['saved_region_source'] = source
             return result
         evidence['sample_count']=len(samples);evidence['source']='charge_boundaries'
     clusters=[]
