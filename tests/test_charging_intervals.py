@@ -175,12 +175,30 @@ class ChargingIntervalsTests(unittest.TestCase):
         self.assertEqual(s['distance_km'],300)
         self.assertAlmostEqual(s['kwh_per_100km'],43/300*100)
 
-    def test_cross_month_interval_is_kept_whole_and_assigned_to_closing_charge_month(self):
-        self.charge('a','2026-08-31',30,80,1000);self.charge('b','2026-09-02',40,90,1200)
-        r=self.query();self.assertEqual(r['summary']['valid_count'],1)
-        self.assertTrue(r['records'][0]['cross_month'])
-        self.assertEqual(r['summary']['distance_km'],200)
-        self.assertEqual(self.query('2026-08-01')['summary']['valid_count'],0)
+    def test_cross_month_interval_uses_observed_boundary_on_each_side(self):
+        self.charge('a','2026-08-31',30,80,1000)
+        self.charge('b','2026-09-02',40,90,1200)
+        self.observation(day='2026-08-31', minutes=-14*60, soc=61, odometer=1085, decoder='decoder')
+        september_start=self.observation(day='2026-09-01', minutes=60, soc=60, odometer=1090, decoder='decoder')
+        september=self.query()['records'][0]
+        august=self.query('2026-08-01')['records'][0]
+        self.assertTrue(september['cross_month'])
+        self.assertEqual(september['start_time'],september_start)
+        self.assertEqual(september['start_boundary_source'],'month_start_observation')
+        self.assertEqual(september['distance_km'],110)
+        self.assertAlmostEqual(september['estimated_kwh'],17.2)
+        self.assertEqual(august['end_boundary_source'],'month_end_observation')
+        self.assertEqual(august['distance_km'],85)
+        self.assertAlmostEqual(august['estimated_kwh'],16.34)
+
+    def test_cross_month_interval_without_in_month_sample_does_not_import_mileage(self):
+        self.charge('a','2026-08-31',30,80,1000)
+        self.charge('b','2026-09-02',40,90,1200)
+        self.observation(day='2026-08-31', minutes=-14*60, soc=60, odometer=1090, decoder='decoder')
+        september=self.query()
+        self.assertEqual(september['records'][0]['reason'],'missing_month_boundary')
+        self.assertIsNone(september['summary']['distance_km'])
+        self.assertEqual(self.query('2026-08-01')['summary']['distance_km'],90)
 
     def test_missing_previous_is_not_zero_and_current_interval_waits(self):
         self.charge('a','2026-09-15',30,80,1000)

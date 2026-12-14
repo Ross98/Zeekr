@@ -73,7 +73,7 @@
         text('overview-metered-per-distance',number(rates?.metered_kwh_per_100km));
         text('overview-charge-cost-per-distance',number(Number.isFinite(rates?.charge_cents_per_100km)?rates.charge_cents_per_100km/100:null));
         text('overview-charging-rate-note',Number.isFinite(rates?.distance_km)
-          ?`截至 ${rates.through_date.slice(5)} · 里程表差 ${number(rates.distance_km)} km · 电量 ${rates.metered_count} 笔 / 金额 ${rates.charge_cost_count} 笔`
+          ?`自然月账单 · 里程表差 ${number(rates.distance_km)} km（${rates.from_date?.slice(5)||'月初'} 至 ${rates.through_date.slice(5)}） · 电量 ${rates.metered_count} 笔 / 金额 ${rates.charge_cost_count} 笔`
           :ledger?'缺少同期里程表读数':'按同期账单与里程表差计算');
       }
       const rows=selectRecords(data.events,filter);

@@ -81,7 +81,7 @@ class CostsSummary:
     def _charging_per_distance(self, vehicle, window, now, charges):
         start = window['start']
         through = min(now, window['end'] - 1)
-        result = dict(distance_km=None, through_date=None, metered_kwh_per_100km=None,
+        result = dict(distance_km=None, from_date=None, through_date=None, metered_kwh_per_100km=None,
                       charge_cents_per_100km=None, metered_count=0, charge_cost_count=0)
         if through < start:
             return result
@@ -122,7 +122,7 @@ class CostsSummary:
         matched = [row for row in charges if row['date'] <= end_date]
         energy = [value for row in matched if (value := number(row.get('metered_kwh'), 0, 10000)) is not None]
         cost = [value for row in matched if (value := _money(row.get('actual_cents'))) is not None]
-        return dict(distance_km=round(distance, 6), through_date=end_date,
+        return dict(distance_km=round(distance, 6), from_date=date_label(start_point[0]), through_date=end_date,
                     metered_kwh_per_100km=sum(energy)*100/distance if energy else None,
                     charge_cents_per_100km=sum(cost)*100/distance if cost else None,
                     metered_count=len(energy), charge_cost_count=len(cost))

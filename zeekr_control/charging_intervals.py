@@ -258,7 +258,38 @@ class ChargingIntervals:
                 parked = True
         return None
 
-    def _interval(self, previous, current, books, invalid, starts, vehicle, *, _connection=None):
+    def _month_boundary(self, vehicle, lower, upper, *, opening, _connection=None):
+        """Choose a real sample on this month's side of midnight."""
+        if lower > upper:
+            return None
+        with self._connect(_connection) as db:
+            if db is None or not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='report_observations'").fetchone():
+                return None
+            order = 'ASC' if opening else 'DESC'
+            rows = db.execute(
+                'SELECT state_time,observed_at,CASE WHEN length(CAST(normalized_payload AS BLOB))<=? '
+                'THEN normalized_payload END FROM report_observations WHERE vehicle=? '
+                'AND state_time BETWEEN ? AND ? ORDER BY state_time ' + order + ' LIMIT 256',
+                (MAX_SUMMARY_BYTES, vehicle, lower, upper))
+            for stamp, observed, encoded in rows:
+                check_cancelled()
+                try:
+                    point = _object(json.loads(encoded))
+                except (ValueError, TypeError, RecursionError):
+                    continue
+                soc = number(point.get('soc'), 0, 100)
+                odometer = number(point.get('odometer'), 0, 10000000)
+                decoder = point.get('decoder_version')
+                if (soc is not None and odometer is not None and isinstance(decoder, str) and 1 <= len(decoder) <= 128
+                        and number(observed, 1, 32503680000000) is not None and -30000 <= observed-stamp <= 180000
+                        and point.get('state_time') == stamp and point.get('observed_at') == observed
+                        and point.get('charging') in (None, False)):
+                    return dict(time=stamp,soc=soc,odometer=odometer,decoder=decoder,
+                                source='month_start_observation' if opening else 'month_end_observation')
+        return None
+
+    def _interval(self, previous, current, books, invalid, starts, vehicle, *, window=None, _connection=None):
         row = dict(id=current['id'], previous_id=previous['id'] if previous and previous['visible'] else None,
                    start_time=previous['end_time'] if previous and previous['visible'] else None, end_time=current['start_time'],
                    closed_time=current['end_time'], cross_month=False, start_soc=None, end_soc=None, start_boundary_source=None,
@@ -290,9 +321,35 @@ class ChargingIntervals:
             if right is None:return reject('late_start' if missing_start else 'missing_endpoint')
         if self._intermediate_charge(vehicle, previous['end_time'], right['time'], _connection=_connection):
             return reject('unclosed_charge')
-        row.update(start_boundary_source=left['source'],end_time=right['time'],end_boundary_source=right['source'],
-                   reference_gap_seconds=(current['start_time']-right['time'])/1000 if right['source']!='charge_start' else None)
-        row['cross_month']=date_label(previous['end_time'])[:7]!=date_label(right['time'])[:7]
+        row['cross_month']=date_label(left['time'])[:7]!=date_label(right['time'])[:7]
+        if window is not None:
+            start, end = window['start'], window['end']
+            if right['time']<=start or left['time']>=end:
+                return None
+            original_left, original_right = left, right
+            if left['time']<start:
+                left=self._month_boundary(vehicle,start,min(start+DAY-1,right['time']-1),
+                                          opening=True,_connection=_connection)
+            if right['time']>end:
+                right=self._month_boundary(vehicle,max(end-DAY,original_left['time']+1),end,
+                                           opening=False,_connection=_connection)
+            if left is None or right is None or left['time']>=right['time']:
+                return reject('missing_month_boundary')
+            for endpoint, original in ((left,original_left),(right,original_right)):
+                if endpoint is original:
+                    continue
+                if any(p['decoder'] and p['decoder']!=endpoint['decoder']
+                       for p in (original_left,original_right)):
+                    return reject('decoder_changed')
+                if not original_left['odometer']<=endpoint['odometer']<=original_right['odometer']:
+                    return reject('odometer_reset')
+                if not original_right['soc']<=endpoint['soc']<=original_left['soc']:
+                    return reject('soc_increase')
+        row.update(start_time=left['time'],start_boundary_source=left['source'],end_time=right['time'],
+                   end_boundary_source=right['source'],
+                   reference_gap_seconds=(current['start_time']-right['time'])/1000
+                   if right['source'] in ('precharge_observation','previous_trip_end','precharge_parked_observation')
+                   else None)
         if left['decoder'] and right['decoder'] and left['decoder']!=right['decoder']:return reject('decoder_changed')
         cap,other=previous['battery_capacity_kwh'],current['battery_capacity_kwh']
         if cap is None or other is None:return reject('missing_capacity')
@@ -301,7 +358,7 @@ class ChargingIntervals:
         row.update(start_soc=left['soc'],end_soc=right['soc'],soc_drop=drop,distance_km=round(distance,6))
         if distance<0:return reject('odometer_reset')
         if distance==0:return reject('no_distance')
-        if distance/((right['time']-previous['end_time'])/3600000)>400:return reject('odometer_jump')
+        if distance/((right['time']-left['time'])/3600000)>400:return reject('odometer_jump')
         if drop<0:return reject('soc_increase')
         if drop<MIN_SOC_DROP:return reject('soc_resolution')
         if distance<MIN_DISTANCE_KM:return reject('short_distance')
@@ -322,12 +379,21 @@ class ChargingIntervals:
 
     def _query(self, vehicle, window, now, books, connection):
         upper=max(window['start'],min(window['end'],now+1))
-        charges,invalid,starts=self._charges(vehicle,max(0,window['start']-180*DAY),min(upper,now+1),_connection=connection)
+        search_end=min(upper+180*DAY,now+1)
+        charges,invalid,starts=self._charges(vehicle,max(0,window['start']-180*DAY),search_end,_connection=connection)
         rows=[];previous=None
         for charge in charges:
             check_cancelled()
-            if charge['visible'] and window['start']<=charge['end_time']<upper:
-                rows.append(self._interval(previous,charge,books,invalid,starts,vehicle,_connection=connection))
+            future=charge['end_time']>=upper
+            within_month=window['start']<=charge['end_time']<upper
+            crosses_end=(future and previous and previous['end_time']<upper
+                         and charge['start_time'] is not None and charge['start_time']>window['start'])
+            if charge['visible'] and (within_month or crosses_end):
+                row=self._interval(previous,charge,books,invalid,starts,vehicle,window=window,_connection=connection)
+                if row is not None:
+                    rows.append(row)
+            if future:
+                break
             previous=charge
         valid=[r for r in rows if r['reason'] is None]
         priced=[r for r in valid if r['estimated_cents'] is not None]
@@ -340,7 +406,7 @@ class ChargingIntervals:
                     rules=dict(min_distance_km=MIN_DISTANCE_KM,min_soc_drop=MIN_SOC_DROP,history_days=180),
                     quality=dict(undated_charge_count=invalid),
                     summary=dict(interval_count=len(rows),valid_count=len(valid),excluded_count=len(rows)-len(valid),
-                                 reference_count=sum(r['end_boundary_source']!='charge_start' for r in valid),
+                                 reference_count=sum(r['start_boundary_source']!='charge_end' or r['end_boundary_source']!='charge_start' for r in valid),
                                  distance_km=distance,estimated_kwh=energy,
                                  kwh_per_100km=energy/distance*100 if distance and energy is not None else None,
                                  priced_count=len(priced),priced_distance_km=priced_distance,estimated_cents=cents,
