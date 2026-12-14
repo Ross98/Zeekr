@@ -99,6 +99,64 @@ class ChargingIntervalsTests(unittest.TestCase):
         with self.add_db() as db:
             db.execute('BEGIN IMMEDIATE')
 
+    def test_interval_uses_legacy_capacity_from_same_charge_if_snapshot_has_no_value(self):
+        self.charge('a', '2026-09-15', 30, 80, 1000, profile_snapshot={})
+        self.charge('b', '2026-09-20', 40, 90, 1200)
+        interval = self.query()['records'][0]
+        self.assertIsNone(interval['reason'])
+        self.assertAlmostEqual(interval['estimated_kwh'], 34.4)
+        with self.add_db() as db:
+            db.execute("UPDATE monitor_events SET summary=json_set(summary, "
+                       "'$.report_v2.profile_snapshot.battery_capacity_kwh', 100) WHERE id='a'")
+        self.assertEqual(self.query()['records'][0]['reason'], 'capacity_changed')
+
+    def test_charge_end_recovers_exact_departure_sample_without_mutating_summary(self):
+        self.charge('a', '2026-09-15', 30, 73, 1000, end={'soc': 73})
+        self.charge('b', '2026-09-20', 37, 90, 1126)
+        end = self.observation(day='2026-09-15', minutes=-60, soc=73, odometer=1000,
+                               charging=None, decoder='decoder')
+        self.observation(day='2026-09-15', minutes=-59, soc=73, odometer=1000,
+                         charging=None, decoder='decoder')
+        self.observation(day='2026-09-15', minutes=-58, soc=73, odometer=1000,
+                         charging=True, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off',json('false'),'$.speed',12) WHERE state_time=?", (end,))
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off',json('true')) WHERE state_time=?", (end-60000,))
+            before = db.execute("SELECT summary FROM monitor_events WHERE id='a'").fetchone()
+        row = self.query()['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertEqual(row['start_boundary_source'], 'charge_end_departure_observation')
+        self.assertEqual(row['start_time'], end)
+        self.assertEqual(row['distance_km'], 126)
+        self.assertAlmostEqual(row['estimated_kwh'], 30.96)
+        with self.add_db() as db:
+            self.assertEqual(db.execute("SELECT summary FROM monitor_events WHERE id='a'").fetchone(), before)
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.odometer',1001) WHERE state_time=?", (end-60000,))
+        self.assertEqual(self.query()['records'][0]['reason'], 'missing_endpoint')
+
+    def test_late_charge_uses_immediate_agreeing_parked_observation(self):
+        start = day_bounds('2026-09-20')[0]+8*3600000
+        self.charge('a', '2026-09-15', 30, 92, 1000)
+        self.charge('b', '2026-09-20', 30, 73, 1240, partial=True,
+                    start=dict(state_time=start, observed_at=start+1000, soc=30,
+                               odometer=1240, charging=True, decoder_version='decoder'))
+        cutoff = self.observation(minutes=1/3, soc=30, odometer=1240, charging=None, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off', json('true'))")
+        row = self.query()['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertEqual(row['end_time'], cutoff)
+        self.assertEqual(row['end_boundary_source'], 'precharge_parked_observation')
+        self.assertEqual(row['distance_km'], 240)
+        self.assertAlmostEqual(row['estimated_kwh'], 53.32)
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, '$.soc', 29)")
+        self.assertEqual(self.query()['records'][0]['reason'], 'late_start')
+
     def test_interval_uses_battery_and_odometer_endpoints_not_trip_samples(self):
         self.pair()
         self.add('flat',day='2026-09-17',distance_km=2,start_soc=70,end_soc=70,soc_delta=0)

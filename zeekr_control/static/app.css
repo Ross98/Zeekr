@@ -415,6 +415,8 @@ main[data-page="overview"] .subtle,main[data-page="overview"] .metric-foot,main[
  .overview-hero-summary .overview-power-values{justify-content:flex-start;gap:24px}
  .overview-hero-summary .overview-power .battery-track{height:8px;max-width:360px}
  .overview-hero-summary .overview-compact-metrics{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line);gap:14px;align-items:start}
+ .overview-hero-summary .overview-charging-rates{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:3px}
+ .overview-charging-rate-note{grid-column:1/-1}
  .overview-hero-summary .overview-compact-metrics>.metric{padding:0;border:0;border-radius:0;box-shadow:none;background:transparent;min-width:0}
  .overview-hero-summary .overview-compact-metrics .metric-label{font-size:12px;min-height:24px;align-items:start}
  .overview-hero-summary .metric-label .text-link{font-size:12px;text-align:left;white-space:normal;min-height:24px;align-items:flex-start;padding:0}

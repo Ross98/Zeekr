@@ -68,6 +68,14 @@
       text('overview-today-note',(today.trip_count===null?'尚无有效观测':`${today.trip_count} 次${today.open_trip?'已结束':'行程'}${today.partial_trip_count?' · 含 '+today.partial_trip_count+' 条片段':''}${openNote}`)+gapNote);
       text('overview-cost-value',data.actual===null?'未知':number(data.actual/100));
       text('overview-cost-note',data.pending===null?'账本尚未读取':`含充电、充电停车费与日常支出 · ${data.pending} 项充电待补`);
+      const rates=ledger?.actual_charging_per_distance;
+      if(node('overview-metered-per-distance')){
+        text('overview-metered-per-distance',number(rates?.metered_kwh_per_100km));
+        text('overview-charge-cost-per-distance',number(Number.isFinite(rates?.charge_cents_per_100km)?rates.charge_cents_per_100km/100:null));
+        text('overview-charging-rate-note',Number.isFinite(rates?.distance_km)
+          ?`截至 ${rates.through_date.slice(5)} · 里程表差 ${number(rates.distance_km)} km · 电量 ${rates.metered_count} 笔 / 金额 ${rates.charge_cost_count} 笔`
+          :ledger?'缺少同期里程表读数':'按同期账单与里程表差计算');
+      }
       const rows=selectRecords(data.events,filter);
       const loadLabel=loading?'正在读取已保存记录…':!owner?'连接当前车辆后可读取记录。':errors.length?errors.join('；'):'';
       html('overview-records',(loadLabel?`<p class="subtle" role="status">${esc(loadLabel)}</p>`:'')+(rows.map(e=>`<button class="overview-record-row" data-overview-record="${esc(e.id)}"><span><strong>${e.kind==='trip_end'?'行程':'充电'} · ${esc(time(e.end_time))}</strong><small>${e.partial?'片段记录':'未标记为片段'} · SOC ${number(e.start_soc)}% → ${number(e.end_soc)}%</small></span><span>${e.kind==='trip_end'?number(e.distance_km)+' km':'观测 '+number(Number.isFinite(e.duration_seconds)?e.duration_seconds/60:null)+' 分钟'}<small>查看详情 →</small></span></button>`).join('')||(!loading?'<p class="subtle">暂无符合筛选的结束记录。没有记录不表示没有用车。</p>':'')));

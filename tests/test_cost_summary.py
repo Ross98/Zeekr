@@ -33,6 +33,38 @@ class CostsSummaryTests(unittest.TestCase):
         self.assertEqual(value['totals']['life_cents'], 5000)
         self.assertEqual(value['revisions'], {'charges': 1, 'expenses': 1})
 
+    def test_monthly_replenishment_uses_booked_fields_and_odometer_without_soc(self):
+        import json
+        from datetime import datetime
+
+        def timestamp(value):
+            return int(datetime.fromisoformat(value + '+08:00').timestamp() * 1000)
+
+        self.save('charges', 'energy', dict(date='2026-10-01', metered_kwh=30, actual_cents=None))
+        self.save('charges', 'amount', dict(date='2026-10-02', metered_kwh=None,
+                                           actual_cents=4000, parking_fee_cents=1000))
+        self.save('charges', 'free', dict(date='2026-10-03', metered_kwh=10, actual_cents=0))
+        self.save('charges', 'later', dict(date='2026-10-05', metered_kwh=99, actual_cents=9900))
+        self.save('expenses', 'wash', dict(date='2026-10-02', amount_cents=5000))
+        with sqlite3.connect(self.summary.events.path) as db:
+            db.execute('CREATE TABLE monitor_events(id TEXT,vehicle TEXT,kind TEXT,summary TEXT,created INTEGER)')
+            db.execute('CREATE TABLE report_observations(vehicle TEXT,state_time INTEGER,observed_at INTEGER,normalized_payload TEXT)')
+            for car, when, odometer in [('car', '2026-09-30T23:55:00', 1000), ('car', '2026-10-03T12:00:00', 1200),
+                                        ('car', '2026-10-10T12:00:00', 1300), ('other', '2026-10-04T12:00:00', 1900)]:
+                stamp = timestamp(when)
+                db.execute('INSERT INTO report_observations VALUES(?,?,?,?)',
+                           (car, stamp, stamp+1000, json.dumps(dict(state_time=stamp, observed_at=stamp+1000,
+                                                                    odometer=odometer))))
+        self.summary.events.path.chmod(0o600)
+        result = self.summary.query('owner', 'car', '2026-10-01', now=timestamp('2026-10-06T12:00:00'))
+        actual = result['actual_charging_per_distance']
+        self.assertEqual(actual['distance_km'], 200)
+        self.assertEqual(actual['metered_kwh_per_100km'], 20)
+        self.assertEqual(actual['charge_cents_per_100km'], 2000)
+        self.assertEqual((actual['metered_count'], actual['charge_cost_count']), (2, 2))
+        self.assertEqual(actual['through_date'], '2026-10-03')
+        self.assertEqual(result['totals']['actual_cents'], 19900)
+
     def test_empty_unknown_zero_deleted_and_other_month_are_distinct(self):
         self.assertIsNone(self.summary.query('owner', 'car', '2026-10-01')['totals']['actual_cents'])
         self.assertFalse(self.root.exists(), 'readonly empty query must not create private storage')

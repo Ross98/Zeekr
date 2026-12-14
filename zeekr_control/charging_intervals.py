@@ -4,6 +4,7 @@ from bisect import bisect_right
 from contextlib import contextmanager
 
 from .analysis_cancel import check_cancelled
+from .movement_barriers import trip_movement_between
 from .trip_visibility import visible_clause
 from .usage_events import UsageEvents, MAX_SUMMARY_BYTES, MAX_SCAN, MAX_EVENTS, number, project, total
 from .usage_reports import DAY, date_label
@@ -76,6 +77,8 @@ class ChargingIntervals:
                         continue
                     if lower <= event['end_time'] < upper:
                         report=_object(raw.get('report_v2'));quality=_object(report.get('quality'))
+                        if 'battery_capacity_kwh' not in _object(report.get('profile_snapshot')):
+                            event['battery_capacity_kwh'] = number(raw.get('battery_capacity_kwh'), .001, 1000)
                         clean={'quality':{k:quality.get(k) is True for k in ('decoder_changed_mid_session','upgrade_mid_session')}}
                         for side in ('start','end'):
                             point=_object(report.get(side));version=point.get('decoder_version')
@@ -135,6 +138,41 @@ class ChargingIntervals:
                     if found is not None and (candidate is None or found['time']>candidate['time']):candidate=found
         return candidate
 
+    def _parked_before_charge(self, vehicle, lower, event, *, _connection=None):
+        """Use the immediate parked observation if the first charging state agrees."""
+        first = _boundary(event, 'start')
+        if first is None or not first['decoder']:
+            return None
+        start = first['time']
+        with self._connect(_connection) as db:
+            if db is None or not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='report_observations'").fetchone():
+                return None
+            rows = db.execute(
+                'SELECT state_time,observed_at,CASE WHEN length(CAST(normalized_payload AS BLOB))<=? '
+                'THEN normalized_payload END FROM report_observations WHERE vehicle=? '
+                'AND state_time>? AND state_time<? AND state_time>=? ORDER BY state_time DESC LIMIT 2',
+                (MAX_SUMMARY_BYTES, vehicle, lower, start, start-30000)).fetchall()
+            if not rows or len(rows) > 1 and rows[0][0] == rows[1][0]:
+                return None
+            stamp, observed, encoded = rows[0]
+            try:
+                point = _object(json.loads(encoded))
+            except (ValueError, TypeError, RecursionError):
+                return None
+            speed = point.get('speed')
+            if (point.get('state_time') != stamp or point.get('observed_at') != observed
+                    or number(observed, 1, 32503680000000) is None
+                    or not stamp <= observed < start or observed-stamp > 180000
+                    or point.get('off') is not True or point.get('charging') is not None
+                    or (speed is not None and number(speed) != 0)
+                    or number(point.get('soc'), 0, 100) != first['soc']
+                    or number(point.get('odometer'), 0, 10000000) != first['odometer']
+                    or point.get('decoder_version') != first['decoder']
+                    or trip_movement_between(db, vehicle, stamp, start)):
+                return None
+        return dict(first, time=stamp, source='precharge_parked_observation')
+
     def _intermediate_charge(self, vehicle, lower, upper, *, _connection=None):
         """Charging samples are barriers even when no completed charge was saved."""
         with self._connect(_connection) as db:
@@ -165,10 +203,65 @@ class ChargingIntervals:
                     return True
         return False
 
+    def _charge_end_observation(self, vehicle, event, *, _connection=None):
+        """Recover a missing end snapshot from same-session charging and departure observations."""
+        end = event['end_time']
+        saved = event['report']['end']
+        if saved.get('state_time') is not None or event['start_time'] is None:
+            return None
+        expected_soc = event['end_soc']
+        if expected_soc is None or saved.get('charging') is True:
+            return None
+        with self._connect(_connection) as db:
+            if db is None or not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='report_observations'").fetchone():
+                return None
+            rows = db.execute(
+                'SELECT state_time,observed_at,CASE WHEN length(CAST(normalized_payload AS BLOB))<=? '
+                'THEN normalized_payload END FROM report_observations WHERE vehicle=? AND state_time BETWEEN ? AND ? '
+                'ORDER BY state_time DESC LIMIT 65',
+                (MAX_SUMMARY_BYTES, vehicle, max(event['start_time'], end-180000), end)).fetchall()
+        if not rows or rows[0][0] != end or len(rows) > 64:
+            return None
+        odometer = decoder = None
+        parked = False
+        for stamp, observed, encoded in rows:
+            check_cancelled()
+            try:
+                point = _object(json.loads(encoded))
+            except (ValueError, TypeError, RecursionError):
+                return None
+            if (point.get('state_time') != stamp or point.get('observed_at') != observed
+                    or number(observed, 1, 32503680000000) is None
+                    or not -30000 <= observed-stamp <= 180000
+                    or point.get('soc') != expected_soc):
+                return None
+            mileage = number(point.get('odometer'), 0, 10000000)
+            version = point.get('decoder_version')
+            if stamp == end:
+                speed = number(point.get('speed'), 0, 400)
+                if (mileage is None or not isinstance(version, str) or not 1 <= len(version) <= 128
+                        or point.get('off') is not False or not speed or point.get('charging') is True):
+                    return None
+                if any(saved.get(key) is not None and saved[key] != value for key, value in
+                       (('soc', expected_soc), ('odometer', mileage), ('decoder_version', version))):
+                    return None
+                odometer, decoder = mileage, version
+            elif mileage != odometer or version != decoder:
+                return None
+            elif point.get('charging') is True:
+                if not parked:
+                    return None
+                return dict(soc=expected_soc, odometer=odometer, decoder=decoder, time=end,
+                            source='charge_end_departure_observation')
+            elif point.get('off') is True:
+                parked = True
+        return None
+
     def _interval(self, previous, current, books, invalid, starts, vehicle, *, _connection=None):
         row = dict(id=current['id'], previous_id=previous['id'] if previous and previous['visible'] else None,
                    start_time=previous['end_time'] if previous and previous['visible'] else None, end_time=current['start_time'],
-                   closed_time=current['end_time'], cross_month=False, start_soc=None, end_soc=None,
+                   closed_time=current['end_time'], cross_month=False, start_soc=None, end_soc=None, start_boundary_source=None,
                    charge_observed_time=current['start_time'],end_boundary_source=None,reference_gap_seconds=None,
                    soc_drop=None, distance_km=None, estimated_kwh=None, kwh_per_100km=None,
                    reference_cents_per_kwh=None, estimated_cents=None, reason=None)
@@ -184,17 +277,20 @@ class ChargingIntervals:
         quality = [_object(e['report'].get('quality')) for e in (previous,current)]
         if any(q.get('decoder_changed_mid_session') or q.get('upgrade_mid_session') for q in quality):
             return reject('decoder_changed')
-        left=_boundary(previous,'end')
+        left=(_boundary(previous,'end') or self._charge_end_observation(
+            vehicle,previous,_connection=_connection))
         evidence=current['start_evidence']
         missing_start=current['partial'] and not (evidence['basis']=='bounded' and evidence['first_state_time']==current['start_time'])
         right=None if missing_start else _boundary(current,'start')
         if left is None:return reject('missing_endpoint')
         if right is None:
             right=self._precharge(vehicle,previous['end_time'],current['start_time'],_connection=_connection)
+            if right is None and missing_start:
+                right=self._parked_before_charge(vehicle,previous['end_time'],current,_connection=_connection)
             if right is None:return reject('late_start' if missing_start else 'missing_endpoint')
         if self._intermediate_charge(vehicle, previous['end_time'], right['time'], _connection=_connection):
             return reject('unclosed_charge')
-        row.update(end_time=right['time'],end_boundary_source=right['source'],
+        row.update(start_boundary_source=left['source'],end_time=right['time'],end_boundary_source=right['source'],
                    reference_gap_seconds=(current['start_time']-right['time'])/1000 if right['source']!='charge_start' else None)
         row['cross_month']=date_label(previous['end_time'])[:7]!=date_label(right['time'])[:7]
         if left['decoder'] and right['decoder'] and left['decoder']!=right['decoder']:return reject('decoder_changed')
