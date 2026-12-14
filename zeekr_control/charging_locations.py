@@ -3,6 +3,7 @@ import json
 
 from .analysis_cancel import check_cancelled
 from .commute_tags import _distance
+from .parking_destination import _stationary
 from .parking_origin import _point, _summary, _telemetry
 from .usage_events import MAX_SUMMARY_BYTES, number
 from .trip_endpoints import trip_endpoint_samples
@@ -121,6 +122,27 @@ def _saved_reference(db,vehicle,event,raw):
                 reference_age_seconds=age,stationary_samples=len(stamps),start_time=stamp,end_time=end,truncated=False))
 
 
+def _boundary_region(db, vehicle, event, raw, regions):
+    """Name an existing region from agreeing parked charge boundaries."""
+    start, end = event['start_time'], event['end_time']
+    if regions is None or start is None or end <= start:
+        return None
+    left, right = (_telemetry(raw, side) for side in ('start', 'end'))
+    odometer = number(left.get('odometer'))
+    if (odometer is None or left.get('charging') is not True
+            or not _stationary(left, start, odometer) or not _stationary(right, end, odometer)):
+        return None
+    a, b = (_point(raw.get(side + '_location')) for side in ('start', 'end'))
+    if a is None or b is None or _distance(a, b) > RADIUS_M:
+        return None
+    first, last = regions.matches(a), regions.matches(b)
+    if len(first) != 1 or len(last) != 1 or first[0]['id'] != last[0]['id']:
+        return None
+    if trip_movement_between(db, vehicle, start, end):
+        return None
+    return first[0]
+
+
 def resolve(db, vehicle, event, *, regions=None):
     """Fixed-anchor clusters prevent drift chaining across distinct sites."""
     start,end=event.get('start_time'),event['end_time'];samples=[];truncated=False
@@ -156,7 +178,11 @@ def resolve(db, vehicle, event, *, regions=None):
         for side in ('start','end'):
             point=_point(raw.get(side+'_location'),trusted=True);stamp=event.get(side+'_time')
             if point and stamp is not None:samples.append(dict(time=stamp,point=point))
-        if not samples:return result
+        if not samples:
+            region = _boundary_region(db, vehicle, event, raw, regions)
+            if region:
+                result['boundary_region_name'] = region['body']['name']
+            return result
         evidence['sample_count']=len(samples);evidence['source']='charge_boundaries'
     clusters=[]
     for sample in samples:

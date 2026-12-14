@@ -1,6 +1,6 @@
 (function(root){
   'use strict';
-  const sourceNames={saved_precharge_reference:'充电前可信位置与连续停留参考',charge_samples:'整段充电定位',single_sample:'单点参考位置',charge_boundaries:'充电边界参考位置',stationary_between_trips:'相邻行程与连续停留推定',conflict:'定位冲突，暂不能确认',sample_limit:'定位样本超出分析上限',unknown:'缺少可用历史定位'};
+  const sourceNames={saved_region_boundaries:'充电起止位置匹配已保存场所',saved_precharge_reference:'充电前可信位置与连续停留参考',charge_samples:'整段充电定位',single_sample:'单点参考位置',charge_boundaries:'充电边界参考位置',stationary_between_trips:'相邻行程与连续停留推定',conflict:'定位冲突，暂不能确认',sample_limit:'定位样本超出分析上限',unknown:'缺少可用历史定位'};
   const stamp=t=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(t));
   function create({request,escape:esc,context,active,paint,onSaved,onError}){
     let id='',identity='',detail=null,draft=null,preview=null,candidates=null,error='',busy=false,loading=false,shown=false,map=null,marker=null,serial=0,page=0,moved=false;

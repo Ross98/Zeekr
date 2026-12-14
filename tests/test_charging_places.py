@@ -294,6 +294,32 @@ class ChargingPlaceTests(unittest.TestCase):
         row=self.review().query('owner','car','2026-09-01',now=self.now)['records'][0]
         self.assertTrue(row['place_unlocated']);self.assertNotIn('latitude',json.dumps(row))
 
+    def test_charge_boundaries_reuse_unique_saved_venue_without_creating_map_point(self):
+        start = day_bounds('2026-09-15')[0] + 8 * 3600000
+        end = start + 3600000
+        loc = dict(valid=True, trusted=False, plottable=True,
+                   coordinate_system='WGS84（社区解释）', latitude=31.2, longitude=121.4)
+        left = dict(state_time=start, observed_at=start+1000, off=True, charging=True, odometer=100)
+        right = dict(state_time=end, observed_at=end+1000, off=True, charging=False, odometer=100)
+        self.charge(start_location=loc, end_location=loc, report_v2=dict(start=left, end=right))
+        review = self.review()
+        region = dict(name='历史园区', latitude=31.2, longitude=121.4, radius_m=150, shape='circle')
+        review.places.store.change('owner', 'car', 'place_names', 'save', 'region', region, 0)
+        detail = self.detail()
+        self.assertEqual(detail['name'], '历史园区')
+        self.assertEqual(detail['name_source'], 'named_reference')
+        self.assertIsNone(detail['location'])
+        self.assertIsNone(detail['station_name'])
+        self.assertEqual(review.places.detail('other', 'car', 'charge')['name_source'], 'unknown')
+
+        review.places.store.change('owner', 'car', 'place_names', 'save', 'overlap', region, 1)
+        self.assertEqual(self.detail()['name_source'], 'unknown')
+        review.places.store.change('owner', 'car', 'place_names', 'undo', None, None, 2)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE monitor_events SET summary=json_set(summary, "
+                       "'$.report_v2.end.odometer', 101) WHERE id='charge'")
+        self.assertEqual(self.detail()['name_source'], 'unknown')
+
     def test_notification_reference_reuses_trip_region_label_without_map_point(self):
         start = day_bounds('2026-09-15')[0] + 8 * 3600000
         loc = dict(valid=True, trusted=True, plottable=True,
