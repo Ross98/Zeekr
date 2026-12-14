@@ -258,8 +258,8 @@ class ChargingIntervals:
                 parked = True
         return None
 
-    def _month_boundary(self, vehicle, lower, upper, *, opening, _connection=None):
-        """Choose a real sample on this month's side of midnight."""
+    def _boundary_observation(self, vehicle, lower, upper, *, opening, _connection=None):
+        """Read the first or last usable observation within the caller’s bounds."""
         if lower > upper:
             return None
         with self._connect(_connection) as db:
@@ -295,7 +295,7 @@ class ChargingIntervals:
                    closed_time=current['end_time'], cross_month=False, start_soc=None, end_soc=None, start_boundary_source=None,
                    charge_observed_time=current['start_time'],end_boundary_source=None,reference_gap_seconds=None,
                    soc_drop=None, distance_km=None, estimated_kwh=None, kwh_per_100km=None,
-                   reference_cents_per_kwh=None, estimated_cents=None, reason=None)
+                   reference_cents_per_kwh=None, estimated_cents=None, aggregate_only=False, reason=None)
         def reject(reason):
             row['reason']=reason
             return row
@@ -314,10 +314,17 @@ class ChargingIntervals:
         missing_start=current['partial'] and not (evidence['basis']=='bounded' and evidence['first_state_time']==current['start_time'])
         right=None if missing_start else _boundary(current,'start')
         if left is None:return reject('missing_endpoint')
+        recovered_distance = False
         if right is None:
             right=self._precharge(vehicle,previous['end_time'],current['start_time'],_connection=_connection)
-            if right is None and missing_start:
-                right=self._parked_before_charge(vehicle,previous['end_time'],current,_connection=_connection)
+            if missing_start:
+                parked=self._parked_before_charge(vehicle,previous['end_time'],current,_connection=_connection)
+                if parked and (right is None or (
+                        parked['time']>right['time'] and parked['odometer']>=right['odometer']
+                        and parked['soc']<=right['soc']
+                        and (not right['decoder'] or parked['decoder']==right['decoder']))):
+                    recovered_distance=bool(right and parked['odometer']>right['odometer'])
+                    right=parked
             if right is None:return reject('late_start' if missing_start else 'missing_endpoint')
         if self._intermediate_charge(vehicle, previous['end_time'], right['time'], _connection=_connection):
             return reject('unclosed_charge')
@@ -328,10 +335,10 @@ class ChargingIntervals:
                 return None
             original_left, original_right = left, right
             if left['time']<start:
-                left=self._month_boundary(vehicle,start,min(start+DAY-1,right['time']-1),
+                left=self._boundary_observation(vehicle,start,min(start+DAY-1,right['time']-1),
                                           opening=True,_connection=_connection)
             if right['time']>end:
-                right=self._month_boundary(vehicle,max(end-DAY,original_left['time']+1),end,
+                right=self._boundary_observation(vehicle,max(end-DAY,original_left['time']+1),end,
                                            opening=False,_connection=_connection)
             if left is None or right is None or left['time']>=right['time']:
                 return reject('missing_month_boundary')
@@ -360,16 +367,48 @@ class ChargingIntervals:
         if distance==0:return reject('no_distance')
         if distance/((right['time']-left['time'])/3600000)>400:return reject('odometer_jump')
         if drop<0:return reject('soc_increase')
-        if drop<MIN_SOC_DROP:return reject('soc_resolution')
-        if distance<MIN_DISTANCE_KM:return reject('short_distance')
+        short_sample = drop<MIN_SOC_DROP or distance<MIN_DISTANCE_KM
+        aggregate_only = short_sample and recovered_distance and right['source']=='precharge_parked_observation' and drop>0
+        if short_sample and not aggregate_only:
+            return reject('soc_resolution' if drop<MIN_SOC_DROP else 'short_distance')
         energy=cap*drop/100
-        row.update(estimated_kwh=round(energy,6), kwh_per_100km=energy/distance*100)
+        row.update(estimated_kwh=round(energy,6), aggregate_only=aggregate_only,
+                   kwh_per_100km=None if aggregate_only else energy/distance*100)
         book=books.get(previous['id'],{})
         fee=number(book.get('actual_cents'),0,100000000);meter=number(book.get('metered_kwh'),.000001,10000)
         if fee is not None and meter is not None:
             price=fee/meter
             row.update(reference_cents_per_kwh=price,estimated_cents=energy*price)
         return row
+
+    def _open_interval(self, vehicle, previous, window, now, starts, invalid, connection):
+        result = dict(start_time=previous['end_time'], status='waiting')
+        capacity = previous['battery_capacity_kwh']
+        if (invalid or capacity is None or any(previous['report']['quality'].values())
+                or bisect_right(starts, previous['end_time']) < len(starts)):
+            return result
+        left = (_boundary(previous, 'end') or self._charge_end_observation(
+            vehicle, previous, _connection=connection))
+        if not left:
+            return result
+        if left['time'] < window['start']:
+            original = left
+            left = self._boundary_observation(vehicle, window['start'], min(now, window['start']+DAY-1),
+                                        opening=True, _connection=connection)
+            if (not left or (original['decoder'] and original['decoder']!=left['decoder'])
+                    or left['soc']>original['soc'] or left['odometer']<original['odometer']):
+                return result
+        right = self._boundary_observation(vehicle, left['time']+1, now, opening=False, _connection=connection)
+        if (not right or (left['decoder'] and left['decoder']!=right['decoder'])
+                or self._intermediate_charge(vehicle,previous['end_time'],now+1,_connection=connection)):
+            return result
+        distance = right['odometer']-left['odometer']
+        drop = left['soc']-right['soc']
+        if distance <= 0 or drop <= 0 or distance/((right['time']-left['time'])/3600000)>400:
+            return result
+        return dict(status='provisional',start_time=left['time'],end_time=right['time'],
+                    distance_km=round(distance,6),start_soc=left['soc'],end_soc=right['soc'],
+                    estimated_kwh=round(capacity*drop/100,6))
 
     def query(self, vehicle, window, now, books):
         with self.events.connect() as db:
@@ -400,7 +439,7 @@ class ChargingIntervals:
         distance=total(r['distance_km'] for r in valid);energy=total(r['estimated_kwh'] for r in valid)
         priced_distance=total(r['distance_km'] for r in priced);cents=total(r['estimated_cents'] for r in priced)
         current_month=window['start']<=now<window['end']
-        open_interval=(dict(start_time=previous['end_time'],status='waiting')
+        open_interval=(self._open_interval(vehicle,previous,window,now,starts,invalid,connection)
                        if current_month and previous and previous['visible'] else None)
         return dict(records=list(reversed(rows)),open_interval=open_interval,
                     rules=dict(min_distance_km=MIN_DISTANCE_KM,min_soc_drop=MIN_SOC_DROP,history_days=180),

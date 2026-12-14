@@ -157,6 +157,42 @@ class ChargingIntervalsTests(unittest.TestCase):
             db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, '$.soc', 29)")
         self.assertEqual(self.query()['records'][0]['reason'], 'late_start')
 
+    def test_short_closed_gap_is_counted_without_a_standalone_rate(self):
+        start = day_bounds('2026-09-20')[0]+8*3600000
+        self.charge('a', '2026-09-15', 30, 56, 1000)
+        self.charge('b', '2026-09-20', 55, 73, 1003, partial=True,
+                    start=dict(state_time=start, observed_at=start+1000, soc=55,
+                               odometer=1003, charging=True, decoder_version='decoder'))
+        self.observation(minutes=10, soc=56, odometer=1000, decoder='decoder')
+        cutoff = self.observation(minutes=1/3, soc=55, odometer=1003, charging=None, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off', json('true')) WHERE state_time=?", (cutoff,))
+        data = self.query()
+        row = data['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertTrue(row['aggregate_only'])
+        self.assertIsNone(row['kwh_per_100km'])
+        self.assertEqual(data['summary']['distance_km'], 3)
+        self.assertEqual(data['summary']['estimated_kwh'], .86)
+
+    def test_open_interval_is_provisional_and_replaced_when_the_next_charge_ends(self):
+        a = day_bounds('2026-09-15')[0]+9*3600000
+        self.charge('a', '2026-09-15', 30, 87, 1000)
+        cutoff = self.observation(day='2026-09-15', minutes=-120, soc=81, odometer=1026,
+                                  decoder='decoder')
+        before = self.query(now=cutoff+2000)
+        self.assertEqual(before['open_interval']['start_time'], a)
+        self.assertEqual(before['open_interval']['end_time'], cutoff)
+        self.assertEqual(before['open_interval']['distance_km'], 26)
+        self.assertEqual(before['open_interval']['estimated_kwh'], 5.16)
+        self.assertIsNone(before['summary']['distance_km'])
+        self.charge('b', '2026-09-16', 80, 90, 1030)
+        after = self.query(now=day_bounds('2026-09-17')[0])
+        self.assertEqual(after['summary']['distance_km'], 30)
+        self.assertEqual(after['open_interval']['status'], 'waiting')
+        self.assertNotIn('estimated_kwh', after['open_interval'])
+
     def test_interval_uses_battery_and_odometer_endpoints_not_trip_samples(self):
         self.pair()
         self.add('flat',day='2026-09-17',distance_km=2,start_soc=70,end_soc=70,soc_delta=0)

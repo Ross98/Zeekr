@@ -18,12 +18,12 @@ const {fixture,contrast}=require('./ui_insight_helpers.cjs');
   assert.match(await cost.innerText(),/按区间电价估算/);
   await page.locator('[data-analysis-details]>summary').click();
   const evidence=await page.locator('[data-analysis-details]').innerText();
-  assert.match(evidence,/纳入 3 \/ 4 个区间/);assert.match(evidence,/220 km.*34\.4 kWh/s);
+  assert.match(evidence,/纳入 3 \/ 3 个区间/);assert.match(evidence,/220 km.*34\.4 kWh/s);
   assert.match(evidence,/2 个参考端点区间/);assert.match(evidence,/计价区间/);
   await page.locator('[data-analysis-details]>summary').click();
   assert.doesNotMatch(await metric.innerText(),/参考电费 11/);
   await page.locator('[data-detail=charging-intervals]>summary').click();
-  const rows=page.locator('[data-charge-interval]');assert.equal(await rows.count(),4);
+  const rows=page.locator('[data-charge-interval]');assert.equal(await rows.count(),3);
   assert.match(await page.locator('[data-charge-interval=interval-b]').innerText(),/09\/01.*09\/02.*跨月拆分.*110 km.*17\.2 kWh/s);
   assert.match(await page.locator('[data-charge-interval=interval-c]').innerText(),/参考电费 0\.00 元/);
   assert.match(await page.locator('[data-charge-interval=interval-late]').innerText(),/09\/11 07:59/);
@@ -41,6 +41,11 @@ const {fixture,contrast}=require('./ui_insight_helpers.cjs');
    }
    await page.screenshot({path:`/tmp/zeekr-charging-intervals/${theme}.png`,fullPage:true});
   }
+  await page.locator('[data-provisional-interval]').waitFor();
+  assert.match(await page.locator('[data-provisional-interval]').innerText(),/暂计.*26 km.*5\.16 kWh.*闭合/s);
+  assert.match(await metric.innerText(),/3 个有效区间.*220 km/s);
+  await page.getByLabel('外观',{exact:true}).selectOption('light');
+  await page.locator('.cr-analysis').screenshot({path:'/tmp/zeekr-charging-intervals/provisional.png'});
   await page.getByLabel('充电月份',{exact:true}).fill('2026-06');
   await page.getByRole('button',{name:'刷新充电回顾',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#charging-review')?.dataset.loadedMonth==='2026-06');
