@@ -105,6 +105,13 @@ def seed_charging_intervals(app, session):
     payload=dict(state_time=stamp,observed_at=stamp+1000,soc=80,odometer=1310,charging=False,decoder_version='synthetic-v1')
     with Monitor(app.database_path).tracks.connect() as db:
         db.execute('INSERT INTO report_observations VALUES (?,?,?,?,?)',(vehicle,stamp,stamp+1000,json.dumps(payload),'synthetic-v1'))
+        for stamp, soc, mileage in [(day_bounds('2026-09-01')[0]-300000,60,1090),
+                                    (day_bounds('2026-09-01')[0]+300000,60,1090),
+                                    (day_bounds('2026-09-11')[0]+10*3600000,84,1336)]:
+            boundary=dict(state_time=stamp,observed_at=stamp+1000,soc=soc,odometer=mileage,
+                          charging=False,decoder_version='synthetic-v1')
+            db.execute('INSERT INTO report_observations VALUES (?,?,?,?,?)',
+                       (vehicle,stamp,stamp+1000,json.dumps(boundary),'synthetic-v1'))
     owner=account_scope(session)
     for revision,(identity,date,amount) in enumerate([('interval-a','2026-08-31','40'),('interval-b','2026-09-02','0')]):
         app.charge_ledger.update(owner,vehicle,dict(action='save',revision=revision,date=date,event_id=identity,source='unknown',amount=amount,metered_kwh='40'))
@@ -257,6 +264,9 @@ if __name__ == '__main__':
             seed_place_tag_rules(app,session)
         if args.charging_intervals:
             seed_charging_intervals(app,session)
+            fixed_charging_now,_=day_bounds('2026-09-12')
+            charging_query=app.charging_review.query
+            app.charging_review.query=lambda owner,vehicle,date,now=None:charging_query(owner,vehicle,date,now=fixed_charging_now)
         seed_charge_curves(app)
         if args.demo:
             seed_demo(app,session)

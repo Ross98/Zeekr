@@ -686,11 +686,11 @@
     {
       "category": "状态",
       "path": "additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct",
-      "name": "桩侧电压",
+      "name": "高压系统电压",
       "raw": "397.2",
       "unit": "V",
       "evidence": "本车已核对",
-      "note": "本车快充时已核对为 V；非零可能为保留读数，不能单独证明仍在充电。",
+      "note": "未插枪时也有读数，具体测量点待核实。仅凭电压无法判断是否正在充电。",
       "source": "本次接口返回＋字段命名"
     },
     {

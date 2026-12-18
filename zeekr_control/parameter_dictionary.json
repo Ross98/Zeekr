@@ -770,10 +770,10 @@
       "kind": "number"
     },
     "additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct": {
-      "name": "桩侧电压",
+      "name": "高压系统电压",
       "unit": "V",
       "basis": "字段名称与上下文解释；状态枚举需核实",
-      "note": "本车快充时已核对为 V；非零可能为保留读数，不能单独证明仍在充电。",
+      "note": "未插枪时也有读数，具体测量点待核实。仅凭电压无法判断是否正在充电。",
       "sources": [],
       "private": false,
       "applicability": "通用平台字段；含义与可用性可能随车型、年款、动力形式、版本和选装配置变化，需核对本车。",

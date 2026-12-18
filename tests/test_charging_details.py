@@ -5,6 +5,25 @@ from zeekr_control.report_telemetry import normalize
 
 
 class ChargingDetailsTests(unittest.TestCase):
+    def test_dc_power_uses_high_voltage_and_pile_current(self):
+        from zeekr_control.charging_details import snapshot_details
+        from zeekr_control.web_model import build_model
+        raw = {'additionalVehicleStatus': {
+            'drivingBehaviourStatus': {'gearAutoStatus': 0},
+            'electricVehicleStatus': {'chargeLidDcAcStatus': 1, 'chargerState': 24,
+                'dcChargeSts': 12, 'dcChargePileUAct': 390, 'dcChargePileIAct': 200,
+                'dcChargeIAct': -195, 'chargeUAct': 0, 'chargeIAct': 0}}}
+        details = snapshot_details(normalize(raw, 1000))
+        self.assertEqual(details['power_kw'], 78)
+        self.assertEqual(details['power_source'], 'dc_pile_ui')
+        voltage = 'dcChargePileUAct'
+        rows = {row['key']: row for row in details['parameters']}
+        self.assertEqual(rows[voltage]['label'], '高压系统电压')
+        fields = {row['key']: row for row in build_model(raw)['fields']}
+        self.assertEqual(fields[voltage]['name'], '高压系统电压')
+        raw['additionalVehicleStatus']['electricVehicleStatus']['dcChargePileIAct'] = 0
+        self.assertIsNone(normalize(raw, 1000)['power_kw'])
+
     def test_current_parameters_include_high_voltage_and_unknown_codes(self):
         from zeekr_control.charging_details import snapshot_details
         snapshot = normalize({'additionalVehicleStatus': {

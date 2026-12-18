@@ -38,24 +38,29 @@ class ChargingPlaces:
     def _base(self, db, owner, vehicle, event, regions):
         result=resolve(db,vehicle,event,regions=regions);point=result['point'];result.update(name='地点未知',name_source='unknown',station_name=None,station_source=None,group_key=None)
         candidate=result.get('reference_candidate');naming_point=point or (candidate['point'] if candidate else None)
-        if not naming_point:return result
-        place=dict(id='charge_location',label='地点未知',latitude=naming_point[0],longitude=naming_point[1],departures=0,arrivals=0)
-        addresses=cached_names(db,vehicle,[event])
-        nearby=[r for r in addresses.values() if _distance(naming_point,r['point'])<=RADIUS_M]
-        if nearby:place['address_label']=min(nearby,key=lambda r:_distance(naming_point,r['point']))['label']
-        named=TripPlaceNames(self.store).apply(owner,vehicle,dict(places=[place]),CommuteTags(self.store,self.events.path).rule(owner,vehicle))['places'][0]
+        if naming_point:
+            place=dict(id='charge_location',label='地点未知',latitude=naming_point[0],longitude=naming_point[1],departures=0,arrivals=0)
+            addresses=cached_names(db,vehicle,[event])
+            nearby=[r for r in addresses.values() if _distance(naming_point,r['point'])<=RADIUS_M]
+            if nearby:place['address_label']=min(nearby,key=lambda r:_distance(naming_point,r['point']))['label']
+            named=TripPlaceNames(self.store).apply(owner,vehicle,dict(places=[place]),CommuteTags(self.store,self.events.path).rule(owner,vehicle))['places'][0]
         if not point:
-            candidate['name'] = named['label']
-            region_id = candidate.get('region_id')
-            distance = candidate['boundary_distance_m']
-            reference_matches = (
-                distance is not None and distance <= RADIUS_M
-                and (region_id is None or named['manual_name_id'] == region_id)
-            ) or (
-                distance is None and region_id is not None and named['manual_name_id'] == region_id
-            )
-            if named['name_source'] == 'manual' and reference_matches:
-                result.update(name=named['label'], name_source='named_reference')
+            if candidate:
+                candidate['name'] = named['label']
+                region_id = candidate.get('region_id')
+                distance = candidate['boundary_distance_m']
+                reference_matches = (
+                    distance is not None and distance <= RADIUS_M
+                    and (region_id is None or named['manual_name_id'] == region_id)
+                ) or (
+                    distance is None and region_id is not None and named['manual_name_id'] == region_id
+                )
+                if named['name_source'] == 'manual' and reference_matches:
+                    result.update(name=named['label'], name_source='named_reference')
+                    return result
+            if result.get('saved_region_name'):
+                result.update(name=result['saved_region_name'], name_source='named_reference')
+                result['evidence']['source'] = result['saved_region_source']
             return result
         result.update(name=named['label'],name_source=named['name_source'] if named['name_source']!='reference' else 'unknown',
                       group_key='named:'+named['manual_name_id'] if named.get('manual_name_id') else None)

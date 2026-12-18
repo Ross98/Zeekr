@@ -83,7 +83,7 @@ class WebModelTests(unittest.TestCase):
     def test_dc_charging_is_shared_with_monitor_and_remaining_time_has_minutes(self):
         from zeekr_control.monitor import decode
         data = {'basicVehicleStatus': {'speed': 0, 'speedValidity': True, 'engineStatus': 'engine_off'},
-                'additionalVehicleStatus': {'electricVehicleStatus': {
+                'additionalVehicleStatus': {'drivingBehaviourStatus': {'gearAutoStatus': 0}, 'electricVehicleStatus': {
                     'ptReady': 0, 'chargeSts': 0, 'chargerState': 24, 'statusOfChargerConnection': 0,
                     'chargeLidDcAcStatus': 1, 'dcChargeSts': 12,
                     'dcChargePileUAct': 380, 'dcChargePileIAct': 210, 'timeToFullyCharged': 8}}}
@@ -192,7 +192,7 @@ class WebModelTests(unittest.TestCase):
             (24, 12, 210, 1, '直流充电中', '工作中'),
             (26, 10, 0, 1, '充电已停止', '已停止'),
         ):
-            data = {'additionalVehicleStatus': {'electricVehicleStatus': {
+            data = {'additionalVehicleStatus': {'drivingBehaviourStatus': {'gearAutoStatus': 0}, 'electricVehicleStatus': {
                 'chargeSts': 0, 'chargerState': charger, 'statusOfChargerConnection': 0,
                 'dcChargeSts': dc, 'dcChargePileIAct': amps, 'dcChargePileUAct': 400,
                 'chargeLidDcAcStatus': lid, 'timeToFullyCharged': 2047}}}
@@ -205,19 +205,43 @@ class WebModelTests(unittest.TestCase):
             if charger != 24:
                 self.assertEqual(self.build(data)['charging']['work_state'], '未知')
 
-    def test_owner_confirmed_code_three_idle_requires_matching_signals(self):
-        data = {
+    def parked_sample(self, code):
+        return {
             'basicVehicleStatus': {'engineStatus': 'engine_off'},
             'additionalVehicleStatus': {
                 'drivingBehaviourStatus': {'gearAutoStatus': '0'},
                 'electricVehicleStatus': {
-                    'chargeSts': '3', 'chargerState': '0', 'statusOfChargerConnection': '0',
+                    'chargeSts': code, 'chargerState': '0', 'statusOfChargerConnection': '0',
                     'chargeLidAcStatus': '2', 'chargeLidDcAcStatus': '2', 'ptReady': '0',
                     'dcChargeSts': '0', 'dcChargePileUAct': '352.0', 'dcChargePileIAct': '0',
                     'chargeUAct': '0', 'chargeIAct': '0',
                 },
             },
         }
+    def test_code_one_idle_requires_locked_parked_and_unplugged(self):
+        from zeekr_control.summary import SIDES
+        data = self.parked_sample('1')
+        extra = data['additionalVehicleStatus']
+        electric = extra['electricVehicleStatus']
+        locks = extra['drivingSafetyStatus'] = {
+            'centralLockingStatus': 2, **{'doorLockStatus' + side: 1 for side in SIDES}}
+        self.assertEqual(self.build(data)['charging']['value'], '未充电')
+        for group, field, value in (
+            (locks, 'centralLockingStatus', 0), (locks, 'doorLockStatusDriver', None),
+            (extra['drivingBehaviourStatus'], 'gearAutoStatus', 3),
+            (electric, 'statusOfChargerConnection', 1), (electric, 'chargeIAct', None),
+            (electric, 'dcChargePileIAct', 1), (electric, 'ptReady', 1),
+            (electric, 'chargeLidAcStatus', 1), (electric, 'chargeLidDcAcStatus', 1),
+            (electric, 'chargeSts', '9'),
+        ):
+            with self.subTest(field=field):
+                original = group[field]
+                group[field] = value
+                self.assertEqual(self.build(data)['charging']['value'], '未知')
+                group[field] = original
+
+    def test_owner_confirmed_code_three_idle_requires_matching_signals(self):
+        data = self.parked_sample('3')
         self.assertEqual(self.build(data)['charging']['value'], '未充电')
         electric = data['additionalVehicleStatus']['electricVehicleStatus']
         for field, value in (

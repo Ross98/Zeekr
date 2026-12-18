@@ -108,6 +108,7 @@
       if(row.manual_place_labels?.[side])return esc(row.manual_place_labels[side]);
       const resolved=row.resolved_places?.[side];
       // A per-record label is not a replacement GPS point or a global place name.
+      if(resolved?.evidence==='adjacent_charge')return `<span title="根据相邻充电记录识别">${esc(resolved.label)}</span>`;
       if(resolved&&['confirmed','rejected'].includes(resolved.decision))return esc(resolved.label);
       return placeLink(row[side+'_place']);
     };
@@ -571,8 +572,15 @@
     }
     let tripRevision,placeSourceRevision;
     function mount(container){
-      const contextChanged=owner!==context(),recordsChanged=!busy&&!commuteBusy&&(tripRevision!==getState()?.trip_records_revision||placeSourceRevision!==JSON.stringify([getState()?.place_tag_rules_revision,getState()?.charge_records_revision,getState()?.personal_records_revision?.place_corrections,getState()?.personal_records_revision?.place_names])),remount=node!==container;node=container;if(remount){tagResize?.disconnect();tagResize=new ResizeObserver(()=>paintTrends());tagResize.observe(node);}
-      if(contextChanged||recordsChanged){tripRevision=getState()?.trip_records_revision;placeSourceRevision=JSON.stringify([getState()?.place_tag_rules_revision,getState()?.charge_records_revision,getState()?.personal_records_revision?.place_corrections,getState()?.personal_records_revision?.place_names]);}
+      const state=getState(), nextTripRevision=state?.trip_records_revision;
+      const personal=state?.personal_records_revision;
+      const nextPlaceRevision=JSON.stringify([state?.place_tag_rules_revision,state?.charge_records_revision,
+        personal?.place_corrections,personal?.place_names,personal?.charging_places]);
+      const contextChanged=owner!==context(),remount=node!==container;
+      const recordsChanged=!busy&&!commuteBusy&&(tripRevision!==nextTripRevision||placeSourceRevision!==nextPlaceRevision);
+      node=container;
+      if(remount){tagResize?.disconnect();tagResize=new ResizeObserver(()=>paintTrends());tagResize.observe(node);}
+      if(contextChanged||recordsChanged){tripRevision=nextTripRevision;placeSourceRevision=nextPlaceRevision;}
       if(recordsChanged){placeRulePreview=placeRuleHistory=null;commutePreview=null;node.querySelector('#commute-preview')?.remove();}
       if(contextChanged){resetPlaceRule();toolPanel=null;toolScroll=0;ruleSerial++;ruleLoading=commuteBusy=false;commuteRule=commutePreview=null;owner=context();analysisTag=overlap=batchLabel='';checked.clear();listScroll=0;data=null;selected=null;tags=note='';attempted=false;loading=busy=false;serial++;writeSerial++;error=status='';filter=groupA=groupB='';closeRoute();closePlacesMap();closeCommuteMap();commuteDraft={home:null,work:null,homeRadius:300,workRadius:300};commuteDirty=false;}
       else if(recordsChanged&&attempted){

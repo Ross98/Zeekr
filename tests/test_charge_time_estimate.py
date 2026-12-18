@@ -15,7 +15,7 @@ PATH = 'additionalVehicleStatus.electricVehicleStatus.timeToFullyCharged'
 def payload(minutes):
     return {'basicVehicleStatus': {'engineStatus': 'engine_off', 'speed': 0,
                                   'speedValidity': True},
-            'additionalVehicleStatus': {'electricVehicleStatus': {
+            'additionalVehicleStatus': {'drivingBehaviourStatus': {'gearAutoStatus': 0}, 'electricVehicleStatus': {
                 'ptReady': 0, 'chargeSts': 0, 'chargerState': 24,
                 'statusOfChargerConnection': 0, 'chargeLidDcAcStatus': 1,
                 'dcChargeSts': 12, 'dcChargePileUAct': 380,

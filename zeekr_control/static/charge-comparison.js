@@ -2,7 +2,7 @@
   'use strict';
   const num=n=>Number.isFinite(n)?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(n):'—';
   const monthNow=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date());
-  const modes={ac:'交流',dc:'直流'},sources={ac_ui:'交流电压 × 电流估算',dc_pile_ui:'直流桩端电压 × 电流估算'};
+  const modes={ac:'交流',dc:'直流'},sources={ac_ui:'交流电压 × 电流估算',dc_pile_ui:'高压系统电压 × 直流桩侧电流 ÷ 1000（估算 kW）'};
   const reasons={no_common_range:'没有共同的有效 SOC 观测范围',boundary_not_observed:'缺少共同边界的精确观测，耗时不插值',gaps_or_reset:'存在缺口或 SOC 倒退，区间耗时不比较',single_soc:'只共享一个 SOC 值，不能比较区间耗时'};
   function create({getState,request,escape:esc,active,time}){
     let node=null,owner='',data=null,error='',comparing=false,comparisonSerial=0,temperature='outside_temp';

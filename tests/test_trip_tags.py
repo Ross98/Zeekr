@@ -51,6 +51,51 @@ class TripTagTests(unittest.TestCase):
         other=next(r for r in self.tags.query('other','car','2026-09-20')['events'] if r['id']==event_id)
         self.assertNotIn('manual_place_labels',other)
 
+    def test_historical_charge_labels_require_matching_boundary_evidence(self):
+        start = self.start
+        end = start + 3600000
+        point = dict(valid=True, plottable=True, trusted=False, latitude=31.1,
+                     longitude=118.1, coordinate_system='WGS84（社区解释）')
+
+        def state(stamp, odometer):
+            return dict(state_time=stamp, observed_at=stamp, off=True, odometer=odometer)
+
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM monitor_events')
+            trip = dict(start_time=start, end_time=end, partial=False,
+                        start_location=point, end_location=point,
+                        report_v2=dict(start=state(start, 100), end=state(end, 126)))
+            db.execute('INSERT INTO monitor_events VALUES(?,?,?,?,?)',
+                       ('trip', 'car', 'trip_end', json.dumps(trip), end))
+            for identity, a, b, odometer, name in (
+                    ('before', start-3600000, start-21000, 100, '出发充电地点'),
+                    ('after', end+40000, end+3600000, 126, '到达充电地点')):
+                charge = dict(start_time=a, end_time=b, partial=True,
+                              start_location=point, end_location=point,
+                              report_v2=dict(start=state(a, odometer), end=state(b, odometer)))
+                db.execute('INSERT INTO monitor_events VALUES(?,?,?,?,?)',
+                           (identity, 'car', 'charge_end', json.dumps(charge), b))
+                saved = self.store.read('owner', 'car', 'charging_places')
+                body = dict(scope='single', event_id=identity, name=name, point=None, radius_m=150)
+                self.store.change('owner', 'car', 'charging_places', 'save', identity, body, saved['revision'])
+
+        def places(owner='owner'):
+            return self.tags.query(owner, 'car', '2026-09-20')['events'][0]['resolved_places']
+
+        for side, name in [('start', '出发充电地点'), ('end', '到达充电地点')]:
+            place = places()[side]
+            self.assertEqual(place['label'], name)
+            self.assertEqual(place['evidence'], 'adjacent_charge')
+            self.assertNotIn('latitude', place)
+            self.assertEqual(places('other')[side]['decision'], 'unresolved')
+
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE monitor_events SET summary=json_set(summary, "
+                       "'$.report_v2.end.odometer', 99) WHERE id='before'")
+            db.execute('INSERT INTO monitor_events VALUES(?,?,?,?,?)',
+                       ('movement', 'car', 'trip_start', json.dumps(dict(start_time=end+1000)), end+1000))
+        self.assertTrue(all(p['decision']=='unresolved' for p in places().values()))
+
     def test_readonly_projection_and_unknown_not_zero(self):
         result=self.query()
         self.assertEqual(len(result['events']),4)

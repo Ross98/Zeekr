@@ -465,7 +465,7 @@ class ReminderTests(unittest.TestCase):
     def test_parked_charging_needs_both_park_and_verified_charge_evidence(self):
         from zeekr_control.custom_reminders import preview
         rule=dict(kind='parked_charging')
-        raw=sample(0);e=raw['additionalVehicleStatus']['electricVehicleStatus']
+        raw=sample(0, charger=2);e=raw['additionalVehicleStatus']['electricVehicleStatus']
         e.update(chargeLidAcStatus=1,chargeLidDcAcStatus=2,chargerState=2,statusOfChargerConnection=3,
                  dcChargeSts=0,dcChargePileIAct=0,chargeUAct=220,chargeIAct=30)
         self.assertTrue(preview(rule,raw,BASE)['matches'])

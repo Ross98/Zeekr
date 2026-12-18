@@ -99,6 +99,100 @@ class ChargingIntervalsTests(unittest.TestCase):
         with self.add_db() as db:
             db.execute('BEGIN IMMEDIATE')
 
+    def test_interval_uses_legacy_capacity_from_same_charge_if_snapshot_has_no_value(self):
+        self.charge('a', '2026-09-15', 30, 80, 1000, profile_snapshot={})
+        self.charge('b', '2026-09-20', 40, 90, 1200)
+        interval = self.query()['records'][0]
+        self.assertIsNone(interval['reason'])
+        self.assertAlmostEqual(interval['estimated_kwh'], 34.4)
+        with self.add_db() as db:
+            db.execute("UPDATE monitor_events SET summary=json_set(summary, "
+                       "'$.report_v2.profile_snapshot.battery_capacity_kwh', 100) WHERE id='a'")
+        self.assertEqual(self.query()['records'][0]['reason'], 'capacity_changed')
+
+    def test_charge_end_recovers_exact_departure_sample_without_mutating_summary(self):
+        self.charge('a', '2026-09-15', 30, 73, 1000, end={'soc': 73})
+        self.charge('b', '2026-09-20', 37, 90, 1126)
+        end = self.observation(day='2026-09-15', minutes=-60, soc=73, odometer=1000,
+                               charging=None, decoder='decoder')
+        self.observation(day='2026-09-15', minutes=-59, soc=73, odometer=1000,
+                         charging=None, decoder='decoder')
+        self.observation(day='2026-09-15', minutes=-58, soc=73, odometer=1000,
+                         charging=True, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off',json('false'),'$.speed',12) WHERE state_time=?", (end,))
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off',json('true')) WHERE state_time=?", (end-60000,))
+            before = db.execute("SELECT summary FROM monitor_events WHERE id='a'").fetchone()
+        row = self.query()['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertEqual(row['start_boundary_source'], 'charge_end_departure_observation')
+        self.assertEqual(row['start_time'], end)
+        self.assertEqual(row['distance_km'], 126)
+        self.assertAlmostEqual(row['estimated_kwh'], 30.96)
+        with self.add_db() as db:
+            self.assertEqual(db.execute("SELECT summary FROM monitor_events WHERE id='a'").fetchone(), before)
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.odometer',1001) WHERE state_time=?", (end-60000,))
+        self.assertEqual(self.query()['records'][0]['reason'], 'missing_endpoint')
+
+    def test_late_charge_uses_immediate_agreeing_parked_observation(self):
+        start = day_bounds('2026-09-20')[0]+8*3600000
+        self.charge('a', '2026-09-15', 30, 92, 1000)
+        self.charge('b', '2026-09-20', 30, 73, 1240, partial=True,
+                    start=dict(state_time=start, observed_at=start+1000, soc=30,
+                               odometer=1240, charging=True, decoder_version='decoder'))
+        cutoff = self.observation(minutes=1/3, soc=30, odometer=1240, charging=None, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off', json('true'))")
+        row = self.query()['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertEqual(row['end_time'], cutoff)
+        self.assertEqual(row['end_boundary_source'], 'precharge_parked_observation')
+        self.assertEqual(row['distance_km'], 240)
+        self.assertAlmostEqual(row['estimated_kwh'], 53.32)
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, '$.soc', 29)")
+        self.assertEqual(self.query()['records'][0]['reason'], 'late_start')
+
+    def test_short_closed_gap_is_counted_without_a_standalone_rate(self):
+        start = day_bounds('2026-09-20')[0]+8*3600000
+        self.charge('a', '2026-09-15', 30, 56, 1000)
+        self.charge('b', '2026-09-20', 55, 73, 1003, partial=True,
+                    start=dict(state_time=start, observed_at=start+1000, soc=55,
+                               odometer=1003, charging=True, decoder_version='decoder'))
+        self.observation(minutes=10, soc=56, odometer=1000, decoder='decoder')
+        cutoff = self.observation(minutes=1/3, soc=55, odometer=1003, charging=None, decoder='decoder')
+        with self.add_db() as db:
+            db.execute("UPDATE report_observations SET normalized_payload=json_set(normalized_payload, "
+                       "'$.off', json('true')) WHERE state_time=?", (cutoff,))
+        data = self.query()
+        row = data['records'][0]
+        self.assertIsNone(row['reason'])
+        self.assertTrue(row['aggregate_only'])
+        self.assertIsNone(row['kwh_per_100km'])
+        self.assertEqual(data['summary']['distance_km'], 3)
+        self.assertEqual(data['summary']['estimated_kwh'], .86)
+
+    def test_open_interval_is_provisional_and_replaced_when_the_next_charge_ends(self):
+        a = day_bounds('2026-09-15')[0]+9*3600000
+        self.charge('a', '2026-09-15', 30, 87, 1000)
+        cutoff = self.observation(day='2026-09-15', minutes=-120, soc=81, odometer=1026,
+                                  decoder='decoder')
+        before = self.query(now=cutoff+2000)
+        self.assertEqual(before['open_interval']['start_time'], a)
+        self.assertEqual(before['open_interval']['end_time'], cutoff)
+        self.assertEqual(before['open_interval']['distance_km'], 26)
+        self.assertEqual(before['open_interval']['estimated_kwh'], 5.16)
+        self.assertIsNone(before['summary']['distance_km'])
+        self.charge('b', '2026-09-16', 80, 90, 1030)
+        after = self.query(now=day_bounds('2026-09-17')[0])
+        self.assertEqual(after['summary']['distance_km'], 30)
+        self.assertEqual(after['open_interval']['status'], 'waiting')
+        self.assertNotIn('estimated_kwh', after['open_interval'])
+
     def test_interval_uses_battery_and_odometer_endpoints_not_trip_samples(self):
         self.pair()
         self.add('flat',day='2026-09-17',distance_km=2,start_soc=70,end_soc=70,soc_delta=0)
@@ -117,12 +211,30 @@ class ChargingIntervalsTests(unittest.TestCase):
         self.assertEqual(s['distance_km'],300)
         self.assertAlmostEqual(s['kwh_per_100km'],43/300*100)
 
-    def test_cross_month_interval_is_kept_whole_and_assigned_to_closing_charge_month(self):
-        self.charge('a','2026-08-31',30,80,1000);self.charge('b','2026-09-02',40,90,1200)
-        r=self.query();self.assertEqual(r['summary']['valid_count'],1)
-        self.assertTrue(r['records'][0]['cross_month'])
-        self.assertEqual(r['summary']['distance_km'],200)
-        self.assertEqual(self.query('2026-08-01')['summary']['valid_count'],0)
+    def test_cross_month_interval_uses_observed_boundary_on_each_side(self):
+        self.charge('a','2026-08-31',30,80,1000)
+        self.charge('b','2026-09-02',40,90,1200)
+        self.observation(day='2026-08-31', minutes=-14*60, soc=61, odometer=1085, decoder='decoder')
+        september_start=self.observation(day='2026-09-01', minutes=60, soc=60, odometer=1090, decoder='decoder')
+        september=self.query()['records'][0]
+        august=self.query('2026-08-01')['records'][0]
+        self.assertTrue(september['cross_month'])
+        self.assertEqual(september['start_time'],september_start)
+        self.assertEqual(september['start_boundary_source'],'month_start_observation')
+        self.assertEqual(september['distance_km'],110)
+        self.assertAlmostEqual(september['estimated_kwh'],17.2)
+        self.assertEqual(august['end_boundary_source'],'month_end_observation')
+        self.assertEqual(august['distance_km'],85)
+        self.assertAlmostEqual(august['estimated_kwh'],16.34)
+
+    def test_cross_month_interval_without_in_month_sample_does_not_import_mileage(self):
+        self.charge('a','2026-08-31',30,80,1000)
+        self.charge('b','2026-09-02',40,90,1200)
+        self.observation(day='2026-08-31', minutes=-14*60, soc=60, odometer=1090, decoder='decoder')
+        september=self.query()
+        self.assertEqual(september['records'][0]['reason'],'missing_month_boundary')
+        self.assertIsNone(september['summary']['distance_km'])
+        self.assertEqual(self.query('2026-08-01')['summary']['distance_km'],90)
 
     def test_missing_previous_is_not_zero_and_current_interval_waits(self):
         self.charge('a','2026-09-15',30,80,1000)

@@ -112,6 +112,19 @@ async function saveRefreshRace(browser,seed){
     await page.getByRole('button',{name:'关闭工具面板',exact:true}).click();
     await page.getByLabel('标签月份',{exact:true}).fill('2026-09');
     await page.getByRole('button',{name:'读取行程标签',exact:true}).click();
+    const tripRow=page.locator('[data-tag-event="report-trip"]');
+    await tripRow.waitFor();
+    await page.route('**/api/insights/trip-tags?**',async route=>{
+      const response=await route.fetch(),data=await response.json();
+      const row=data.events.find(event=>event.id==='report-trip');
+      row.resolved_places.start={label:'相邻充电地点 <测试>',evidence:'adjacent_charge'};
+      await route.fulfill({response,json:data});
+    },{times:1});
+    await page.getByRole('button',{name:'读取行程标签',exact:true}).click();
+    const chargeLabel=tripRow.locator('[title="根据相邻充电记录识别"]');
+    await chargeLabel.waitFor();
+    assert.equal(await chargeLabel.textContent(),'相邻充电地点 <测试>');
+    assert.equal(await chargeLabel.locator('button').count(),0);
     await page.locator('[data-tag-event="report-trip"] .tag-record-details summary').click();
     assert.match(await page.locator('[data-tag-event="report-trip"] .tag-trip-facts').innerText(),/开始[\s\S]*结束[\s\S]*里程[\s\S]*时长/);
     await page.locator('[data-tag-event="report-trip"] [data-tag="edit"]').click();

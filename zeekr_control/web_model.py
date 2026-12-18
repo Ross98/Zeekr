@@ -1,6 +1,6 @@
 """Presentation data with conservative, vehicle-specific interpretations."""
 from .summary import SIDES, POSITIONS, display, number, section, updated_at
-from .vehicle_state import decode, GEAR_LABELS
+from .vehicle_state import decode, doors_locked, GEAR_LABELS
 from .parameter_dictionary import definition, reference
 from .report_telemetry import normalize
 from .charging_details import snapshot_details, remaining_charge_minutes
@@ -15,7 +15,7 @@ LABELS = {
     'energyLevel': '能量等级', 'stateOfHealth': '低压电池健康指标', 'powerLevel': '功率等级',
     'chargeSts': '充电状态', 'chargerState': '充电器工作状态', 'statusOfChargerConnection': '充电枪连接状态',
     'chargeUAct': '充电电压', 'chargeIAct': '充电电流', 'dcChargeSts': '直流充电状态',
-    'dcChargeIAct': '直流充电电流', 'dcChargePileUAct': '桩侧电压', 'dcChargePileIAct': '桩侧电流',
+    'dcChargeIAct': '直流充电电流', 'dcChargePileUAct': '高压系统电压', 'dcChargePileIAct': '桩侧电流',
     'timeToFullyCharged': '预计充电剩余时间', 'bookChargeSts': '预约充电状态',
     'chargeLidAcStatus': '交流慢充口盖', 'chargeLidDcAcStatus': '直流快充口盖',
     'disChargeSts': '对外放电状态', 'disChargeConnectStatus': '放电连接状态',
@@ -115,14 +115,14 @@ def fields_for(data):
                         calibrated = ('打开' if numeric == 1 else '关闭', '本车场景观察')
                     elif key in ('dcChargePileUAct', 'dcChargePileIAct'):
                         unit, minimum, maximum = (' V', 0, 1500) if key.endswith('UAct') else (' A', -2000, 2000)
-                        calibrated = (display(item, unit, minimum, maximum), '本车已核对')
+                        calibrated = (display(item, unit, minimum, maximum),
+                                      '测量点待核实' if key == 'dcChargePileUAct' else '本车已核对')
                     elif key == 'timeToFullyCharged' and numeric == 2046:
                         calibrated = ('暂不可用', '本车历史观察；起充估计未就绪候选')
                     elif key == 'timeToFullyCharged' and numeric != 2047:
                         calibrated = (display(remaining_charge_minutes(item), ' 分钟') if state['charging'] is True else '未知', '本车已核对')
                 elif path == 'additionalVehicleStatus.drivingSafetyStatus':
-                    locked = number(value.get('centralLockingStatus')) == 2 and all(
-                        number(value.get('doorLockStatus' + side)) == 1 for side in SIDES)
+                    locked = doors_locked(value)
                     if locked and key in ['centralLockingStatus'] + ['doorLockStatus' + side for side in SIDES]:
                         calibrated = ('已锁车' if key == 'centralLockingStatus' else '已锁', '本车已核对（组合）')
                     elif numeric == 0 and key in ['trunkOpenStatus', 'engineHoodOpenStatus'] + ['doorOpenStatus' + side for side in SIDES]:
@@ -209,8 +209,7 @@ def build_model(data, vehicle=None):
     maintenance = section(extra.get('maintenanceStatus'))
     climate = section(extra.get('climateStatus'))
     safety = section(extra.get('drivingSafetyStatus'))
-    locked = number(safety.get('centralLockingStatus')) == 2 and all(
-        number(safety.get('doorLockStatus' + side)) == 1 for side in SIDES)
+    locked = doors_locked(safety)
     door_states = ['关闭' if number(safety.get('doorOpenStatus' + side)) == 0 else '未知' for side in SIDES]
     window_states = ['关闭' if number(climate.get('winPos' + side)) == 0 else '未知' for side in SIDES]
     def closure(states):
@@ -255,7 +254,7 @@ def build_model(data, vehicle=None):
                      'work_state': '等待充电' if ac_waiting else '已停止' if stopped else '工作中' if charging is True else '空闲' if charging is False else '未知',
                      'connection_state': '已插交流充电枪' if ac_waiting else '接口未提供有效连接判断',
                      'detail': '交流充电枪已插入，当前交流电压和电流为零。' if ac_waiting else
-                               '匹配本车已观察的充电停止组合；不能仅据此判断停止原因或是否已拔枪。' if stopped else '直流口盖、充电状态与桩侧电压电流组合已核对；通用零值不代表未充电。' if dc_charging else
+                               '匹配本车已观察的充电停止组合；不能仅据此判断停止原因或是否已拔枪。' if stopped else '直流口盖、充电状态与高压系统电压与直流桩侧电流组合已核对；通用零值不代表未充电。' if dc_charging else
                                '匹配本车交流充电实测组合，电压电流已对照本车App；连接码不单独解释。' if ac_charging else
                                '匹配充电证据；数据来自车辆云端缓存。' if charging is True else
                                '匹配未充电证据，已排除充电冲突；连接码不单独解释。' if charging is False else

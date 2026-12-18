@@ -3,8 +3,8 @@ import hashlib
 import json
 import time
 
-from .usage_events import UsageEvents
-from .usage_reports import period_window
+from .usage_events import UsageEvents, number
+from .usage_reports import DAY, date_label, period_window
 from .data_contract import recorded_by
 
 
@@ -78,6 +78,55 @@ class CostsSummary:
         self.store = store
         self.events = UsageEvents(database)
 
+    def _charging_per_distance(self, vehicle, window, now, charges):
+        start = window['start']
+        through = min(now, window['end'] - 1)
+        result = dict(distance_km=None, from_date=None, through_date=None, metered_kwh_per_100km=None,
+                      charge_cents_per_100km=None, metered_count=0, charge_cost_count=0)
+        if through < start:
+            return result
+        with self.events.connect() as db:
+            if db is None or not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='report_observations'").fetchone():
+                return result
+
+            def boundary(lower, upper, *, first=False):
+                direction = 'ASC' if first else 'DESC'
+                rows = db.execute(
+                    'SELECT state_time, observed_at, CASE WHEN length(CAST(normalized_payload AS BLOB))<=65536 '
+                    'THEN normalized_payload END FROM report_observations WHERE vehicle=? '
+                    'AND state_time BETWEEN ? AND ? ORDER BY state_time ' + direction + ' LIMIT 256',
+                    (vehicle, lower, upper))
+                for stamp, observed, encoded in rows:
+                    try:
+                        payload = json.loads(encoded)
+                    except (ValueError, TypeError, RecursionError):
+                        continue
+                    if (not isinstance(payload, dict) or payload.get('state_time') != stamp
+                            or payload.get('observed_at') != observed
+                            or type(observed) not in (int, float) or not -30000 <= observed-stamp <= 180000):
+                        continue
+                    mileage = number(payload.get('odometer'), 0, 10000000)
+                    if mileage is not None:
+                        return stamp, mileage
+                return None
+
+            start_point = boundary(start-DAY, start) or boundary(start, min(start+DAY-1, through), first=True)
+            end_point = boundary(start, through)
+        if not start_point or not end_point or end_point[0] <= start_point[0]:
+            return result
+        distance = end_point[1] - start_point[1]
+        if distance <= 0:
+            return result
+        end_date = date_label(end_point[0])
+        matched = [row for row in charges if row['date'] <= end_date]
+        energy = [value for row in matched if (value := number(row.get('metered_kwh'), 0, 10000)) is not None]
+        cost = [value for row in matched if (value := _money(row.get('actual_cents'))) is not None]
+        return dict(distance_km=round(distance, 6), from_date=date_label(start_point[0]), through_date=end_date,
+                    metered_kwh_per_100km=sum(energy)*100/distance if energy else None,
+                    charge_cents_per_100km=sum(cost)*100/distance if cost else None,
+                    metered_count=len(energy), charge_cost_count=len(cost))
+
     def query(self, owner, vehicle, date, scope='month', page=0, category='', year=None, *, now=None):
         if scope not in ('month', 'all'):
             raise ValueError('费用范围无效。')
@@ -116,6 +165,7 @@ class CostsSummary:
                       if '停车' in str(row.get('category','')) and
                       (row['date'], row.get('amount_cents')) in parking_bills]
         charts = _charts(active, window['start_date'][:7], all_history=scope == 'all', year=year)
+        actual_charging = self._charging_per_distance(vehicle, window, now, charges) if scope == 'month' else None
         records = None
         if scope == 'all':
             rows = _record_rows(active)
@@ -135,4 +185,4 @@ class CostsSummary:
                                 life_cents=sum(daily) if daily else None,
                                 actual_charge_count=len(charge), life_count=len(daily),
                                 unknown_charge_count=len(charges)-len(charge), unlinked_charge_count=pending),
-                    duplicates=duplicates, charts=charts)
+                    actual_charging_per_distance=actual_charging, duplicates=duplicates, charts=charts)

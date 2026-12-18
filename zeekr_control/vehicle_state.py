@@ -1,6 +1,6 @@
 """Shared cached-vehicle interpretation for monitoring and dashboard display."""
 import math
-from .summary import number, section
+from .summary import SIDES, number, section
 
 
 # Owner-selected mapping (2026-10-05); not a manufacturer-verified enum.
@@ -13,6 +13,11 @@ def numeric(value, minimum=0, maximum=1e9):
     if result is None:return None
     parsed=float(result)
     return parsed if math.isfinite(parsed) else None
+
+
+def doors_locked(safety):
+    return number(safety.get('centralLockingStatus')) == 2 and all(
+        number(safety.get('doorLockStatus' + side)) == 1 for side in SIDES)
 
 
 def decode(raw, active_codes=(), stopped_codes=()):
@@ -31,19 +36,19 @@ def decode(raw, active_codes=(), stopped_codes=()):
     idle = all(number(electric.get(k)) == 0 for k in ('chargeSts', 'chargerState', 'statusOfChargerConnection'))
     dc_lid_open = number(electric.get('chargeLidDcAcStatus')) == 1
     dc_status = number(electric.get('dcChargeSts'))
-    pile_voltage = numeric(electric.get('dcChargePileUAct'), 0, 1500)
+    system_voltage = numeric(electric.get('dcChargePileUAct'), 0, 1500)
     pile_current = numeric(electric.get('dcChargePileIAct'), -2000, 2000)
     dc_evidence = (dc_status is not None and dc_status != 0) or (pile_current is not None and pile_current != 0)
     dc_invalid = any(electric.get(k) is not None and value is None for k, value in (
-        ('dcChargeSts', dc_status), ('dcChargePileUAct', pile_voltage), ('dcChargePileIAct', pile_current)))
+        ('dcChargeSts', dc_status), ('dcChargePileUAct', system_voltage), ('dcChargePileIAct', pile_current)))
     ac_voltage = numeric(electric.get('chargeUAct'), 0, 1500)
     ac_current = numeric(electric.get('chargeIAct'), -2000, 2000)
     ac_invalid = any(electric.get(k) is not None and value is None for k, value in (
         ('chargeUAct', ac_voltage), ('chargeIAct', ac_current)))
     ac_evidence = ac_current is not None and ac_current != 0
-    code_three_parked = code == '3' and gear == 'P' and off is True
+    parked_activity_code = code in ('3', '4') and gear == 'P' and off is True
     dc_activity_code = (number(electric.get('chargeSts')) == 0
-                        or (code_three_parked and ac_current == 0 and ac_voltage == 0
+                        or (parked_activity_code and ac_current == 0 and ac_voltage == 0
                             and not ac_invalid and not dc_invalid))
     verified_dc_15_2 = (number(electric.get('chargeLidAcStatus')) == 2
                         and dc_activity_code
@@ -53,7 +58,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
     verified_dc = (dc_lid_open
                    and ((number(electric.get('chargerState')) == 24 and dc_status == 12)
                         or verified_dc_15_2)
-                   and pile_voltage is not None and pile_voltage > 0
+                   and system_voltage is not None and system_voltage > 0
                    and pile_current is not None and pile_current > 0)
     verified_dc_stopped = (dc_lid_open and number(electric.get('chargerState')) == 26
                            and dc_status == 10 and pile_current == 0 and not dc_invalid
@@ -61,7 +66,7 @@ def decode(raw, active_codes=(), stopped_codes=()):
     # Owner-confirmed AC activity; DC voltage can remain after earlier DC use.
     # These codes do not independently establish connection or stop semantics.
     ac_activity_code = (number(electric.get('chargeSts')) == 0
-                        or code_three_parked)
+                        or parked_activity_code)
     verified_ac = (number(electric.get('chargeLidAcStatus')) == 1
                    and number(electric.get('chargeLidDcAcStatus')) == 2
                    and ac_activity_code
@@ -89,15 +94,18 @@ def decode(raw, active_codes=(), stopped_codes=()):
                            and not (speed is not None and speed > 0) and off is not False)
     # Owner-confirmed parked observations. Residual DC voltage is allowed.
     parked_zero_current = (
-        code == '3' and gear == 'P' and off is True and speed in (None, 0)
+        code in ('1', '3') and gear == 'P' and off is True and speed in (None, 0)
         and number(electric.get('chargerState')) == 0
         and number(electric.get('chargeLidDcAcStatus')) == 2
         and dc_status == 0 and pile_current == 0 and ac_current == 0 and ac_voltage == 0
         and not dc_invalid
     )
     ac_lid = number(electric.get('chargeLidAcStatus'))
-    verified_parked_idle = parked_zero_current and ac_lid == 2 and connection == 0
-    verified_ac_waiting = parked_zero_current and ac_lid == 1 and connection == 1
+    verified_parked_idle = (
+        parked_zero_current and ac_lid == 2 and connection == 0
+        and (code == '3' or doors_locked(section(extra.get('drivingSafetyStatus'))))
+    )
+    verified_ac_waiting = code == '3' and parked_zero_current and ac_lid == 1 and connection == 1
     verified_stopped = verified_dc_stopped or verified_ac_stopped
     charging = None
     # Owner-confirmed combinations take priority over generic zero codes.
@@ -106,12 +114,14 @@ def decode(raw, active_codes=(), stopped_codes=()):
     elif verified_stopped or verified_parked_idle:
         charging = False
     elif not dc_evidence and not dc_invalid:
-        if dc_lid_open and code in set(active_codes) | {'charging', 'inprogress'}:
+        if (dc_lid_open and code in set(active_codes) | {'charging', 'inprogress'}
+                and ac_voltage is not None and ac_voltage > 0
+                and ac_current is not None and ac_current > 0):
             charging = True
         elif (not ac_evidence and not ac_invalid
               and (idle or code in set(stopped_codes) | {'stopped', 'finished', 'complete', 'completed', 'notcharging'})):
             charging = False
-    if charging is True and ((speed is not None and speed > 0) or off is False):
+    if charging is True and (gear != 'P' or (speed is not None and speed > 0) or off is False):
         charging = None  # Conflicting drive-ready evidence requires calibration.
     return {'time': numeric(raw.get('updateTime'), 1, 32503680000000),
             'speed': speed, 'off': off, 'charging': charging, 'gear': gear,

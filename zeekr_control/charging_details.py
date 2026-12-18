@@ -12,7 +12,7 @@ PARAMETERS = (
     ('timeToFullyCharged', '预计充电剩余时间', '分钟', '电量与续航'),
     ('chargeUAct', '充电电压', 'V', '电压与电流'),
     ('chargeIAct', '充电电流', 'A', '电压与电流'),
-    ('dcChargePileUAct', '直流桩侧电压', 'V', '电压与电流'),
+    ('dcChargePileUAct', '高压系统电压', 'V', '电压与电流'),
     ('dcChargePileIAct', '直流桩侧电流', 'A', '电压与电流'),
     ('dcChargeIAct', PACK_CURRENT['name'], 'A', '电压与电流'),
     ('chargeSts', '充电状态码', '', '状态与连接'),
@@ -81,6 +81,8 @@ def snapshot_details(snapshot):
         if key == 'timeToFullyCharged':
             if snapshot.get('charging') is not True or remaining_charge_minutes(value) is None:
                 value, note = None, '暂不可用；仅充电中且有有效估计时展示'
+        elif key == 'dcChargePileUAct':
+            note = definition('additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct')['note']
         elif key == 'dcChargeIAct':
             note = PACK_CURRENT['note']
         elif key in ('chargeLidAcStatus', 'chargeLidDcAcStatus'):

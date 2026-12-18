@@ -5,7 +5,7 @@ const context=await page.evaluate(()=>state.insights_context);
 const date=await page.evaluate(()=>beijingDate(Date.now()));
 const original=await page.evaluate(date=>fetch('/api/insights/report?period=month&date='+date).then(r=>r.json()),date);
 let report={...original,context,current:{...original.current,days:[{date,distance_km:8.4,trip_count:1,partial_trip_count:1,pending_mileage_km:26}],events:original.current.events},previous:original.previous};
-let ledger={context,totals:{actual_cents:0,actual_charge_count:1,life_count:0,unknown_charge_count:1,unlinked_charge_count:1}};
+let ledger={context,actual_charging_per_distance:{distance_km:955,through_date:'2026-12-14',metered_kwh_per_100km:27.65,charge_cents_per_100km:2264,metered_count:7,charge_cost_count:7},totals:{actual_cents:0,actual_charge_count:1,life_count:0,unknown_charge_count:1,unlinked_charge_count:1}};
 await page.route('**/api/insights/report?*',r=>r.fulfill({json:report}));await page.route('**/api/insights/costs?*',r=>r.fulfill({json:ledger}));
 await page.getByRole('button',{name:'总览',exact:true}).first().click();
 // The fixture's first overview query may still be polling when mocks are installed.
@@ -15,6 +15,9 @@ await page.getByRole('button',{name:'重新读取记录汇总',exact:true}).clic
 await page.waitForFunction(()=>document.querySelector('#overview-today-value')?.textContent==='8.4');
 assert.match(await page.locator('#overview-today-note').innerText(),/中断待核对 26 km/);
 assert.equal(await page.locator('#overview-cost-value').innerText(),'0');assert.match(await page.locator('#overview-cost-note').innerText(),/2 项充电待补/);assert.match(await page.locator('#overview-today-note').innerText(),/片段/);
+assert.equal(await page.locator('#overview-metered-per-distance').innerText(),'27.65');
+assert.equal(await page.locator('#overview-charge-cost-per-distance').innerText(),'22.64');
+assert.match(await page.locator('#overview-charging-rate-note').innerText(),/里程表差 955 km/);
 // An unfinished commute is observed evidence, not a completed trip or zero mileage.
 const endedReport=report;
 report={...report,current:{...report.current,days:[{date,distance_km:null,trip_count:0,partial_trip_count:0}]},open_trip:{start_time:Date.parse(date+'T08:57:00+08:00'),end_time:Date.parse(date+'T09:37:00+08:00'),distance_km:25,status:'waiting'}};

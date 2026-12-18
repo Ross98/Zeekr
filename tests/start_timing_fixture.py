@@ -24,9 +24,9 @@ if __name__ == '__main__':
         observe(60, observed=80, speed=30, engine='engine_on', ready=1, km=101, soc=79)
         for seconds in range(120, 721, 60):
             observe(seconds, km=110, soc=78)
-        observe(780, observed=800, code='charging', dc_lid=1, km=110, soc=78)
+        observe(780, observed=800, code='charging', dc_lid=1, current=10, voltage=220, km=110, soc=78)
         observe(840, km=110, soc=79)
-        observe(1200, observed=1225, code='charging', dc_lid=1, km=110, soc=81)
+        observe(1200, observed=1225, code='charging', dc_lid=1, current=10, voltage=220, km=110, soc=81)
         with monitor.tracks.connect() as db:
             legacy = {'start_time':BASE+86400000,'end_time':BASE+86520000,'duration_seconds':120,
                       'distance_km':1,'start_soc':80,'end_soc':79,'partial':True}
