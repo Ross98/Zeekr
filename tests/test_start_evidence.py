@@ -49,15 +49,15 @@ class StartEvidenceTests(unittest.TestCase):
 
     def test_charge_start_and_end_keep_distinct_observation_time(self):
         self.observe(0)
-        self.observe(60, observed=90, code='charging', dc_lid=1)
+        self.observe(60, observed=90, code='charging', dc_lid=1, current=10, voltage=220)
         start = self.monitor.events()[0]
         evidence = start['summary']['start_evidence']
         self.assertEqual(evidence['basis'], 'bounded')
         self.assertEqual(start['summary']['start_time'], BASE+60000)
         self.assertEqual(evidence['delay_max_seconds'], 90)
         self.assertEqual(ChargingAnalytics(self.path).session('car-a', 'current')['start_evidence'], evidence)
-        self.observe(60, observed=100, code='charging', dc_lid=1)
-        self.observe(30, observed=105, code='charging', dc_lid=1)
+        self.observe(60, observed=100, code='charging', dc_lid=1, current=10, voltage=220)
+        self.observe(30, observed=105, code='charging', dc_lid=1, current=10, voltage=220)
         self.monitor = Monitor(self.path)
         self.observe(120, soc=81)
         event = self.monitor.events()[-1]
@@ -75,7 +75,7 @@ class StartEvidenceTests(unittest.TestCase):
                 self.monitor = Monitor(self.path)
                 if previous is not None:
                     self.observe(0, **previous)
-                self.observe(seconds, observed=observed, code='charging', dc_lid=1)
+                self.observe(seconds, observed=observed, code='charging', dc_lid=1, current=10, voltage=220)
                 evidence = self.monitor.events()[0]['summary']['start_evidence']
                 self.assertEqual(evidence['basis'], 'first_observation')
                 self.assertIsNone(evidence['earliest_time'])
@@ -89,7 +89,7 @@ class StartEvidenceTests(unittest.TestCase):
 
     def test_future_clock_does_not_claim_negative_detection_delay(self):
         self.observe(0)
-        self.observe(60, observed=50, code='charging', dc_lid=1)
+        self.observe(60, observed=50, code='charging', dc_lid=1, current=10, voltage=220)
         evidence = self.monitor.events()[0]['summary']['start_evidence']
         self.assertIsNone(evidence['sample_age_seconds'])
         self.assertIsNone(evidence['delay_min_seconds'])
@@ -167,7 +167,7 @@ class StartEvidenceTests(unittest.TestCase):
         self.assertIsNone(result['earliest_time'])
 
     def test_legacy_inflight_charge_keeps_recovered_first_sample_at_end(self):
-        self.observe(0, observed=15, code='charging', dc_lid=1)
+        self.observe(0, observed=15, code='charging', dc_lid=1, current=10, voltage=220)
         with self.monitor.tracks.connect() as db:
             state = self.monitor.status('car-a')
             state['charge'].pop('start_evidence')

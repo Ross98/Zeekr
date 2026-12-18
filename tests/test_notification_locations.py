@@ -25,7 +25,7 @@ class NotificationLocationTests(unittest.TestCase):
         self.monitor.tracks.record(vehicle, raw, BASE + (seconds if observed is None else observed) * 1000, 180)
 
     def start_charge(self, seconds=600, trusted=False, missing=False):
-        raw = sample(seconds, code='charging', dc_lid=1)
+        raw = sample(seconds, code='charging', dc_lid=1, current=10, voltage=220)
         raw['position']['posCanBeTrusted'] = trusted
         if missing:
             raw.pop('position')

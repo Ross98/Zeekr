@@ -42,7 +42,7 @@
 ## 容易误读的字段
 
 - mainBatteryStatus 实际用于低压辅助电池；其中 stateOfHealth=0 不能当成动力电池健康度为 0%。temStatus.backupBattery 又是通信模块备用电池。
-- dcChargePileUAct 当前仍有 397.2 V，电流为 0；保留电压不是充电进行中的充分证据。
+- dcChargePileUAct 当前仍有 397.2 V，电流为 0；仅凭电压无法判断是否正在充电。
 - 直流充电时，chargeSts、statusOfChargerConnection、chargeUAct、chargeIAct 曾同时为零；应联合直流专用字段判断。
 - 2047 按现有项目规则作为无有效时间估计；101 可能为天窗／遮阳帘未配置或无效值，尚不能确定。
 - ahl 有“自动大灯调平”和“自适应前照灯”两种候选；cdsClimateActive、eg.blocked.status、fuelEnCnsFild 无可靠细分释义，保留歧义。
@@ -181,7 +181,7 @@
 | `additionalVehicleStatus.electricVehicleStatus.dcChargePileIAct` | 桩侧电流 | `"0.0"` | A | 本车已核对 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 本次展示解释：0 A。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.chargeIAct` | 充电电流 | `"0.000"` | A | 字段直译／缩写推测；枚举未核实 | 本车直流快充样本中也可为 0；不能单独据此判定未充电／未插枪。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.timeToFullyCharged` | 预计充电剩余时间 | `"2047"` | 分钟（放电项待核实）；2047 为无有效估计候选 | 社区解释 | 2047 按项目现有规则视为无有效估计；不能显示为 2047 分钟。放电字段分钟单位尚未实车核实。 | 本次接口返回＋字段命名 |
-| `additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct` | 桩侧电压 | `"397.2"` | V | 本车已核对 | 本车快充时已核对为 V；非零可能为保留读数，不能单独证明仍在充电。 | 本次接口返回＋字段命名 |
+| `additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct` | 高压系统电压 | `"397.2"` | V | 本车已核对 | 未插枪时也有读数，具体测量点待核实。仅凭电压无法判断是否正在充电。 | 本次接口返回＋字段命名 |
 
 ## 状态：additionalVehicleStatus
 

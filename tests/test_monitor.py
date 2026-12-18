@@ -15,6 +15,8 @@ def sample(seconds, speed=0, engine='engine_off', ready=0, soc=80, km=100,
             'position': {'latitude': 111600000, 'longitude': 435600000,
                          'posCanBeTrusted': True, 'marsCoordinates': False},
             'additionalVehicleStatus': {
+                **({'drivingBehaviourStatus': {'gearAutoStatus': 0}}
+                   if dc_lid == 1 or charger in (2, 24) else {}),
                 'maintenanceStatus': {'odometer': km},
                 'electricVehicleStatus': {'ptReady': ready, 'chargeLevel': soc,
                     'chargeSts': code, 'chargerState': charger, 'statusOfChargerConnection': plug,
@@ -23,6 +25,30 @@ def sample(seconds, speed=0, engine='engine_off', ready=0, soc=80, km=100,
 
 
 class MonitorTests(unittest.TestCase):
+    def test_active_requires_park_and_positive_power_on_one_channel(self):
+        from zeekr_control.vehicle_state import decode
+        from test_ac_charging import ac_sample
+        generic = sample(0, code='charging', dc_lid=1, voltage=220, current=10)
+        dc = sample(0, charger=24, dc_lid=1)
+        dc['additionalVehicleStatus']['electricVehicleStatus'].update(
+            dcChargeSts=12, dcChargePileUAct=400, dcChargePileIAct=100)
+        for raw, amps, volts in ((generic, 'chargeIAct', 'chargeUAct'),
+                                 (ac_sample(), 'chargeIAct', 'chargeUAct'),
+                                 (dc, 'dcChargePileIAct', 'dcChargePileUAct')):
+            extra = raw['additionalVehicleStatus']
+            gear = extra['drivingBehaviourStatus']
+            electric = extra['electricVehicleStatus']
+            self.assertIs(decode(raw)['charging'], True)
+            for group, key, values in ((gear, 'gearAutoStatus', (1, 2, 3, None)),
+                                       (electric, amps, (0, -1, None)),
+                                       (electric, volts, (0, None))):
+                for value in values:
+                    with self.subTest(key=key, value=value):
+                        original = group[key]
+                        group[key] = value
+                        self.assertIsNone(decode(raw)['charging'])
+                        group[key] = original
+
     def test_failed_index_upgrade_preserves_existing_monitor_state_and_schema(self):
         import sqlite3
         from zeekr_control.monitor import Monitor
@@ -547,6 +573,33 @@ class MonitorTests(unittest.TestCase):
         electric['dcChargePileIAct'] = 0
         self.assertIsNot(decode(active)['charging'], True)
 
+    def test_code_four_requires_parked_mode_specific_power(self):
+        from test_ac_charging import ac_sample
+        from zeekr_control.vehicle_state import decode
+        dc = sample(0, code='4', charger=15, dc_lid=1)
+        dc['additionalVehicleStatus']['electricVehicleStatus'].update(
+            dcChargeSts=2, dcChargePileUAct=380, dcChargePileIAct=125)
+        for mode, raw, amps, volts, wrong_plug in (
+            ('dc', dc, 'dcChargePileIAct', 'dcChargePileUAct', 1),
+            ('ac', ac_sample(chargeSts=4), 'chargeIAct', 'chargeUAct', 0),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(decode(raw)['charging_mode'], mode)
+            extra = raw['additionalVehicleStatus']
+            electric = extra['electricVehicleStatus']
+            for group, key, value in (
+                (electric, amps, 0), (electric, volts, None),
+                (electric, 'statusOfChargerConnection', wrong_plug),
+                (electric, 'chargerState', 0), (electric, 'ptReady', None),
+                (extra['drivingBehaviourStatus'], 'gearAutoStatus', 3),
+                (raw['basicVehicleStatus'], 'engineStatus', None),
+            ):
+                with self.subTest(mode=mode, key=key):
+                    original = group[key]
+                    group[key] = value
+                    self.assertIsNone(decode(raw)['charging'])
+                    group[key] = original
+
     def test_dc_15_2_requires_complete_evidence(self):
         from zeekr_control.monitor import decode
         raw = sample(0, charger=15, dc_lid=1)
@@ -762,7 +815,7 @@ class LocationNotificationTests(unittest.TestCase):
 
     def test_charge_uses_start_location_and_missing_location_does_not_block_send(self):
         self.observe(0)
-        self.observe(60, code='charging', dc_lid=1)
+        self.observe(60, code='charging', dc_lid=1, current=10, voltage=220)
         self.observe(120)
         self.monitor.address_resolver = lambda location: '上海市测试充电站' if location else None
         sent = []
