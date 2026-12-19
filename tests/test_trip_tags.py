@@ -52,8 +52,13 @@ class TripTagTests(unittest.TestCase):
         self.assertNotIn('manual_place_labels',other)
 
     def test_historical_charge_labels_require_matching_boundary_evidence(self):
-        start = self.start
-        end = start + 3600000
+        self.check_charge_labels(self.start, self.start + 3600000)
+
+    def test_cross_month_trip_uses_preceding_charge_from_previous_month(self):
+        midnight, _ = day_bounds('2026-09-01')
+        self.check_charge_labels(midnight - 3600000, midnight + 3600000)
+
+    def check_charge_labels(self, start, end):
         point = dict(valid=True, plottable=True, trusted=False, latitude=31.1,
                      longitude=118.1, coordinate_system='WGS84（社区解释）')
 

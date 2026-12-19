@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 
+from .tracks import day_bounds
 from .usage_events import UsageEvents, number
 from .usage_reports import DAY, date_label, period_window
 from .data_contract import recorded_by
@@ -119,7 +120,23 @@ class CostsSummary:
         if distance <= 0:
             return result
         end_date = date_label(end_point[0])
-        matched = [row for row in charges if row['date'] <= end_date]
+        lower = max(start, start_point[0])
+        upper = end_point[0]
+
+        def covered(row):
+            event = row.get('event')
+            if isinstance(event, dict):
+                begin = number(event.get('start_time'), 1, 32503680000000)
+                finish = number(event.get('end_time'), 1, 32503680000000)
+                return begin is not None and finish is not None and lower <= begin <= finish <= upper
+            # Without timestamps only a fully observed day is safe to include.
+            try:
+                begin, next_day = day_bounds(row['date'])
+            except ValueError:
+                return False
+            return lower <= begin and next_day - 1 <= upper
+
+        matched = [row for row in charges if covered(row)]
         energy = [value for row in matched if (value := number(row.get('metered_kwh'), 0, 10000)) is not None]
         cost = [value for row in matched if (value := _money(row.get('actual_cents'))) is not None]
         return dict(distance_km=round(distance, 6), from_date=date_label(start_point[0]), through_date=end_date,
