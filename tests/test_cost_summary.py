@@ -43,7 +43,11 @@ class CostsSummaryTests(unittest.TestCase):
         self.save('charges', 'energy', dict(date='2026-10-01', metered_kwh=30, actual_cents=None))
         self.save('charges', 'amount', dict(date='2026-10-02', metered_kwh=None,
                                            actual_cents=4000, parking_fee_cents=1000))
-        self.save('charges', 'free', dict(date='2026-10-03', metered_kwh=10, actual_cents=0))
+        self.save('charges', 'free', dict(date='2026-10-03', metered_kwh=10, actual_cents=0,
+            event=dict(start_time=timestamp('2026-10-03T11:00:00'), end_time=timestamp('2026-10-03T12:00:00'))))
+        self.save('charges', 'evening', dict(date='2026-10-03', metered_kwh=60, actual_cents=6000,
+            event=dict(start_time=timestamp('2026-10-03T17:00:00'), end_time=timestamp('2026-10-03T18:00:00'))))
+        self.save('charges', 'undated_time', dict(date='2026-10-03', metered_kwh=5, actual_cents=100))
         self.save('charges', 'later', dict(date='2026-10-05', metered_kwh=99, actual_cents=9900))
         self.save('expenses', 'wash', dict(date='2026-10-02', amount_cents=5000))
         with sqlite3.connect(self.summary.events.path) as db:
@@ -63,7 +67,19 @@ class CostsSummaryTests(unittest.TestCase):
         self.assertEqual(actual['charge_cents_per_100km'], 2000)
         self.assertEqual((actual['metered_count'], actual['charge_cost_count']), (2, 2))
         self.assertEqual(actual['through_date'], '2026-10-03')
-        self.assertEqual(result['totals']['actual_cents'], 19900)
+        self.assertEqual(result['totals']['actual_cents'], 26000)
+
+        # Move the first available reading to midday. Date-only Oct 1 drops out.
+        with sqlite3.connect(self.summary.events.path) as db:
+            db.execute('DELETE FROM report_observations WHERE state_time < ?', (timestamp('2026-10-01T00:00:00'),))
+            stamp = timestamp('2026-10-01T12:00:00')
+            db.execute('INSERT INTO report_observations VALUES(?,?,?,?)',
+                       ('car', stamp, stamp, json.dumps(dict(state_time=stamp, observed_at=stamp, odometer=1000))))
+        self.save('charges', 'early', dict(date='2026-10-01', metered_kwh=20, actual_cents=500,
+            event=dict(start_time=timestamp('2026-10-01T10:00:00'), end_time=timestamp('2026-10-01T11:00:00'))))
+        result = self.summary.query('owner', 'car', '2026-10-01', now=timestamp('2026-10-06T12:00:00'))
+        self.assertEqual(result['actual_charging_per_distance']['metered_kwh_per_100km'], 5)
+        self.assertEqual(result['actual_charging_per_distance']['charge_cents_per_100km'], 2000)
 
     def test_empty_unknown_zero_deleted_and_other_month_are_distinct(self):
         self.assertIsNone(self.summary.query('owner', 'car', '2026-10-01')['totals']['actual_cents'])

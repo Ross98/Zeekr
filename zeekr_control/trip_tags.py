@@ -88,11 +88,19 @@ class TripTags:
 
     def query(self,owner,vehicle,date,guard=None):
         window=period_window('month',date)
-        history=self.events.between(vehicle,max(0,window['start']-ADJACENCY_MS-1),
+        lower=max(0,window['start']-ADJACENCY_MS-1)
+        history=self.events.between(vehicle,lower,
                                     window['end']+ADJACENCY_MS+1,overlap=True)['events']
         events=[row for row in history if row['kind']=='trip_end'
                 and window['start']<=row['end_time']<window['end']]
         charges=[row for row in history if row['kind']=='charge_end']
+        # The overlap query already contains charges ending after lower.
+        first=min((row['start_time'] for row in events if row['start_time'] is not None),
+                  default=window['start'])
+        if first < window['start']:
+            earlier=self.events.between(vehicle,max(0,first-ADJACENCY_MS),lower+1)['events']
+            known={row['id'] for row in charges}
+            charges.extend(row for row in earlier if row['kind']=='charge_end' and row['id'] not in known)
         place_statistics=self.place_names.apply(owner,vehicle,self.places.query(vehicle,events,self.place_names.regions(owner,vehicle)),self.commute.rule(owner,vehicle))
         places={p['id']:p for p in place_statistics['places']}
         corrections=self.store.read(owner,vehicle,'place_corrections')
