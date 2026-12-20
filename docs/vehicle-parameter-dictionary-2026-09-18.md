@@ -160,7 +160,7 @@
 | `additionalVehicleStatus.electricVehicleStatus.disChargeSts` | 对外放电状态 | `"0"` | — | 字段直译／缩写推测；枚举未核实 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.chargeLidAcStatus` | 交流慢充口盖 | `"2"` | — | 本车场景观察 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 本次展示解释：关闭。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.distanceToEmptyOnBatteryOnly` | 电池续航 | `"417"` | km | 已返回 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 本次展示解释：417 km。 | 本次接口返回＋字段命名 |
-| `additionalVehicleStatus.electricVehicleStatus.chargeSts` | 充电状态 | `"0"` | — | 字段直译／缩写推测；枚举未核实 | 本车直流快充样本中也可为 0；不能单独据此判定未充电／未插枪。 | 本次接口返回＋字段命名 |
+| `additionalVehicleStatus.electricVehicleStatus.chargeSts` | 充电状态 | `"0"` | — | 本车实测与预约时段对照，厂家枚举未确认 | 本车关闭预约充电时观察到 1 → 3，直流快充持续。推测开启预约时，1 可能对应预约时段外，4 可能对应时段内。也曾在时段外出现 4。0 的含义未确认。不能单独据此判断是否正在充电。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.averPowerConsumption` | 平均电耗 | `"18.6"` | kWh/100 km（社区） | 社区术语／单位；本车统计口径待核实 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 | S1（社区实现，非官方协议） |
 | `additionalVehicleStatus.electricVehicleStatus.chargerState` | 充电器工作状态 | `"0"` | — | 字段直译／缩写推测；枚举未核实 | 数值码不直接等于开／关；字段存在不代表本车装配该功能。 | 本次接口返回＋字段命名 |
 | `additionalVehicleStatus.electricVehicleStatus.timeToTargetDisCharged` | 放电剩余时间 | `"2047"` | 分钟（放电项待核实）；2047 为无有效估计候选 | 社区解释 | 2047 按项目现有规则视为无有效估计；不能显示为 2047 分钟。放电字段分钟单位尚未实车核实。 | 本次接口返回＋字段命名 |

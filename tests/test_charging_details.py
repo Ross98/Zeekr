@@ -5,6 +5,20 @@ from zeekr_control.report_telemetry import normalize
 
 
 class ChargingDetailsTests(unittest.TestCase):
+    def test_schedule_observations_keep_raw_charge_status(self):
+        from zeekr_control.charging_details import snapshot_details
+        from zeekr_control.web_model import fields_for
+        for code in (0, 1, 3, 4, 99):
+            raw = {'additionalVehicleStatus': {'electricVehicleStatus': {'chargeSts': str(code)}}}
+            field = next(f for f in fields_for(raw) if f['key'] == 'chargeSts')
+            row = next(r for r in snapshot_details(normalize(raw, 1000))['parameters']
+                       if r['key'] == 'chargeSts')
+            self.assertEqual(field['value'], str(code))
+            self.assertEqual(row['value'], code)
+            self.assertEqual(row['note'], field['reference']['note'])
+            for phrase in ('1 → 3', '时段外', '时段内', '0 的含义未确认', '不能单独'):
+                self.assertIn(phrase, row['note'])
+
     def test_dc_power_uses_high_voltage_and_pile_current(self):
         from zeekr_control.charging_details import snapshot_details
         from zeekr_control.web_model import build_model
