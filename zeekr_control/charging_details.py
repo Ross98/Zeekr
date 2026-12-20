@@ -81,8 +81,8 @@ def snapshot_details(snapshot):
         if key == 'timeToFullyCharged':
             if snapshot.get('charging') is not True or remaining_charge_minutes(value) is None:
                 value, note = None, '暂不可用；仅充电中且有有效估计时展示'
-        elif key == 'dcChargePileUAct':
-            note = definition('additionalVehicleStatus.electricVehicleStatus.dcChargePileUAct')['note']
+        elif key in ('chargeSts', 'dcChargePileUAct'):
+            note = definition('additionalVehicleStatus.electricVehicleStatus.' + key)['note']
         elif key == 'dcChargeIAct':
             note = PACK_CURRENT['note']
         elif key in ('chargeLidAcStatus', 'chargeLidDcAcStatus'):
