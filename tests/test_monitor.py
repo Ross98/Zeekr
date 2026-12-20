@@ -607,10 +607,16 @@ class MonitorTests(unittest.TestCase):
         electric.update(chargeLidAcStatus=2, chargeSts=0,
                         statusOfChargerConnection=0, dcChargeSts=2,
                         dcChargePileUAct=400, dcChargePileIAct=124)
+        for code in ('1', 4, 99, None, 0):
+            with self.subTest(code=code):
+                electric['chargeSts'] = code
+                self.assertEqual(decode(raw)['charging_mode'], 'dc')
         for key, values in {
             'chargeLidDcAcStatus': (2, None),
             'chargeLidAcStatus': (1, None),
-            'chargeSts': (1, None),
+            'ptReady': (1, None),
+            'chargeUAct': (220, None),
+            'chargeIAct': (1, None),
             'chargerState': (24, None),
             'statusOfChargerConnection': (1, None),
             'dcChargeSts': (12, None),
