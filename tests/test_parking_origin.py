@@ -42,6 +42,64 @@ class ParkingOriginTests(unittest.TestCase):
             change(raw)
             db.execute('UPDATE monitor_events SET summary=? WHERE id=?',(json.dumps(raw),identity))
 
+    def test_parked_region_origin_is_label_only_and_requires_unique_agreement(self):
+        from unittest.mock import patch
+        from zeekr_control.trip_places import TripPlaces
+
+        event = dict(self.seed(), kind='trip_end', distance_km=12)
+        self.edit('previous', lambda raw: raw.update(end_location=self.location))
+        region = dict(id='home', body=dict(name='小区', latitude=31.21, longitude=121.41, radius_m=100))
+        parked = dict(point=(31.21,121.41), sample_time=self.current-600000)
+        def query(regions):
+            row = dict(event)
+            stats = TripPlaces(self.db).query('car', [row], regions, include_samples=True)
+            self.assertFalse(any(p['side']=='start' for p in stats['_endpoints']))
+            return row
+        with patch('zeekr_control.parking_destination.parking_destination', return_value=parked):
+            row = query([region])
+            self.assertIsNotNone(row['start_place'])
+            self.assertEqual(row['start_place_evidence']['source'], 'same_region_parking')
+            self.assertIsNone(query([region,dict(region,id='other')])['start_place'])
+            with sqlite3.connect(self.db) as db:
+                db.execute('INSERT INTO monitor_events VALUES(?,?,?,?,?)',
+                           ('charge','car','charge_end',json.dumps(dict(end_time=self.current-10000)),self.current+30000))
+            self.assertIsNone(query([region])['start_place'])
+            with sqlite3.connect(self.db) as db:
+                db.execute("DELETE FROM monitor_events WHERE id='charge'")
+            parked['point'] = (31.22,121.41)
+            self.assertIsNone(query([region])['start_place'])
+            parked['point'] = (31.21,121.41)
+            self.edit('current',lambda raw: raw['report_v2']['start'].update(odometer=45857))
+            self.assertIsNone(query([region])['start_place'])
+
+    def test_label_only_cannot_anchor_nearby_trusted_samples(self):
+        from zeekr_control.trip_places import cluster_endpoints
+        region = dict(id='home', body=dict(shape='polygon', name='小区', latitude=31.21,
+                      longitude=121.41, vertices=[[31.21,121.41],[31.211,121.41],[31.21,121.411]]))
+        rows = [dict(event_id='inferred',side='start',time=1,point=(31.2101,121.4101),
+                     label_only=True,region_id='home'),
+                dict(event_id='real',side='end',time=2,point=(31.2099,121.4101))]
+        result = cluster_endpoints(rows,[region])
+        self.assertNotEqual(result['assignments']['real']['end'],result['assignments']['inferred']['start'])
+        self.assertEqual(result['point_centres'][('real','end')],rows[1]['point'])
+
+    def test_preview_includes_inferred_sides_without_gps(self):
+        from unittest.mock import Mock
+        from zeekr_control.trip_place_names import TripPlaceNames
+        store = Mock()
+        store.read.return_value = dict(revision=1,records=[dict(id='home',deleted=False,
+            body=dict(name='小区',latitude=31.21,longitude=121.41,radius_m=100))])
+        stats = dict(places=[],_endpoints=[])
+        names = TripPlaceNames(store)
+        data = dict(region_id='home',revision=1,name='新名称')
+        before = names.preview('owner','car',data,stats)[0]
+        stats['_inferred_endpoints'] = [dict(event_id='trip',side=side,point=(31.21,121.41))
+                                        for side in ('start','end')]
+        after = names.preview('owner','car',data,stats)[0]
+        self.assertEqual(after['affected_count'],1)
+        self.assertEqual(after['affected'][0]['sides'],['start','end'])
+        self.assertNotEqual(before['preview_token'],after['preview_token'])
+
     def test_short_trip_requires_one_saved_region_and_unbroken_parking_evidence(self):
         from zeekr_control.parking_origin import short_trip_region_origin
         from zeekr_control.place_regions import RegionIndex
@@ -60,6 +118,13 @@ class ParkingOriginTests(unittest.TestCase):
             self.assertIsNone(short_trip_region_origin(db, 'car', event, RegionIndex([])))
             self.assertIsNone(short_trip_region_origin(db, 'car', dict(event, distance_km=1),
                                                        RegionIndex([region])))
+        from unittest.mock import patch
+        from zeekr_control.trip_places import TripPlaces
+        sample = (event['start_time']+30000, (31.22,121.41))
+        with patch('zeekr_control.trip_places.trip_endpoint_samples',return_value=(sample,sample)):
+            TripPlaces(self.db).query('car',[event],[region])
+            self.assertIsNone(event['start_place'])
+            self.assertIsNone(event['end_place'])
         self.edit('current', lambda raw: raw['end_location'].update(latitude=31.22))
         with sqlite3.connect(self.db) as db:
             self.assertIsNone(short_trip_region_origin(db, 'car', event, RegionIndex([region])))

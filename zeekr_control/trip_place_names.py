@@ -142,7 +142,8 @@ class TripPlaceNames:
                                           radius_m=source.get('radius_m',source.get('name_radius_m',150)))
             elif source and source.get('point_circle'):body['point_circle']=dict(source['point_circle'])
         affected={}
-        for sample in stats.get('_endpoints',[]):
+        samples = stats.get('_endpoints',[]) + stats.get('_inferred_endpoints',[])
+        for sample in samples:
             centre=sample.get('place_point',sample['point'])
             point=centre if shape=='polygon' else sample['point']
             inside=contains(body,point)
@@ -153,7 +154,7 @@ class TripPlaceNames:
         conflicts=[dict(name=r['body']['name'],shape=r['body'].get('shape','circle'),radius_m=r['body'].get('radius_m'))
                    for r in saved['records'] if not r['deleted'] and r['id']!=identity and overlaps(body,r['body'])]
         evidence=dict(owner=owner,vehicle=vehicle,identity=identity,body=body,revision=saved['revision'],
-                      samples=stats.get('_endpoints',[]),records=saved['records'])
+                      samples=samples,records=saved['records'])
         token=hashlib.sha256(json.dumps(evidence,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
         return dict(preview_token=token,affected_count=len(affected),affected=list(affected.values()),conflicts=conflicts,
                     radius_m=radius,shape=shape,vertex_count=len(body.get('vertices',[])),name_revision=saved['revision']),identity,body

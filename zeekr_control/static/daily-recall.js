@@ -69,9 +69,17 @@ async function recallLoadHistory(side,cursor=null){
     recallHistory={side,data:d};el.innerHTML=`<div class="recall-history"><h3>近 31 天 · ${esc(p.label)}</h3><p>${d.count} 条关联记录；行程端点不算完整停留。</p>${d.records.map(r=>`<button class="button quiet" data-recall-record="${esc(r.id)}" data-recall-date="${r.date}">${esc(tripTime(r.start_time))} · ${recallTypes[r.type]} · ${esc(tripDuration(r.duration_seconds))}</button>`).join('')||'<p>没有关联记录。</p>'}${d.next_cursor?'<button class="button secondary" data-recall-history-next>下一页</button>':''}</div>`;
   }catch(error){if(context===recallContext())el.innerHTML=`<p role="alert">${esc(error.message)}</p>`;}
 }
-function recallOpenDay(date,id='day'){
+function recallOpenDay(date,id='day',editSide=null){
   page='tracks';sectionTask='';trackSource='local';trackDate=date;render();const h=syncLocalTrips();h.selection='day';h.restoreSelection=id;
-  loadLocalTrips(true).then(()=>{if(localTrips===h&&showTrackPosition)loadLocalRoute();});window.scrollTo({top:0,behavior:'instant'});
+  loadLocalTrips(true).then(()=>{
+    if(localTrips!==h)return;
+    if(showTrackPosition)loadLocalRoute();
+    if(editSide&&h.selected?.id===id){
+      const button=document.querySelector(`[data-recall-correct="${editSide}"]`);
+      if(button)recallAction(button);
+      (document.querySelector('#recall-correction-form')||$('#local-trip-details-disclosure'))?.scrollIntoView({block:'center'});
+    }
+  });window.scrollTo({top:0,behavior:'instant'});
 }
 async function recallLoadYear(){
   const year=$('#recall-year')?.value,context=state?.insights_context,serial=++recallYearSerial;

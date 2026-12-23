@@ -63,7 +63,7 @@ def _previous_arrival(db, vehicle, identity, start):
     return row[:2] if row is not None and row[2] else None
 
 
-def parking_origin(db, vehicle, event):
+def parking_origin(db, vehicle, event, regions=None):
     """Corroborate a fresh predeparture coordinate with a parked previous arrival.
 
     An equal odometer is supporting evidence, not proof of continuous parking.
@@ -122,11 +122,36 @@ def parking_origin(db, vehicle, event):
     anchor = _point(previous.get('end_location'), trusted=True)
     if anchor is None:
         reference = previous.get('end_location_reference')
-        if not isinstance(reference, dict) or number(reference.get('age_seconds'), 0, 300) is None:
-            return None
-        anchor = _point(reference.get('location'), trusted=True)
+        if isinstance(reference, dict) and number(reference.get('age_seconds'), 0, 300) is not None:
+            anchor = _point(reference.get('location'), trusted=True)
     if anchor is None or _distance(point, anchor) > RADIUS_M:
-        return None
+        # Underground parking may retain a fixed coordinate without a GPS clock.
+        # Require independent stationary telemetry and one unambiguous saved label.
+        if regions is None or event.get('kind') != 'trip_end':
+            return None
+        matches = list(regions.matches(point))
+        if len(matches) != 1:
+            return None
+        region_id = matches[0]['id']
+        if anchor and (_distance(point, anchor) > 200 or any(
+                r['id'] != region_id for r in regions.matches(anchor))):
+            return None
+        # Keep the endpoint available for the more specific adjacent charger label.
+        from .trip_charge_labels import ADJACENCY_MS
+        if db.execute("SELECT 1 FROM monitor_events WHERE vehicle=? AND kind='charge_end' "
+                      "AND CASE WHEN json_valid(summary) THEN json_extract(summary,'$.end_time') END "
+                      "BETWEEN ? AND ? LIMIT 1", (vehicle, start-ADJACENCY_MS, start)).fetchone():
+            return None
+        from .parking_destination import parking_destination
+        parked = parking_destination(db, vehicle, dict(id=previous_id, kind='trip_end',
+                                                       partial=False, end_time=end))
+        if not parked or parked['sample_time'] >= stamp or _distance(parked['point'], point) > 15:
+            return None
+        for candidate in (origin, parked['point']):
+            if [r['id'] for r in regions.matches(candidate)] != [region_id]:
+                return None
+        return dict(source='same_region_parking', point=point, sample_time=stamp,
+                    region_id=region_id, previous_event_id=previous_id)
     return dict(source='parking_inferred', point=point, sample_time=stamp,
                 previous_event_id=previous_id, previous_end_time=end,
                 sampling_gap_seconds=round((start-stamp)/1000, 3),

@@ -138,8 +138,33 @@
       node.querySelector('#tag-place-name')?.focus({preventScroll:true});
       node.querySelector('#tag-place-name-editor')?.scrollIntoView({block:'nearest'});
     }
+    function unknownEndpoints(){
+      const rows=[];
+      for(const row of data.events){
+        for(const side of ['start','end']){
+          if(row.manual_place_labels?.[side])continue;
+          const place=row.resolved_places?.[side];
+          if(place?place.source!=='unknown':row[side+'_place'])continue;
+          const reason=place?.decision==='rejected'?'已拒绝自动匹配':row[side+'_place']?'未命名':'缺少可信定位';
+          rows.push({row,side,reason});
+        }
+      }
+      return rows;
+    }
+    function unknownView(rows){
+      if(!rows.length)return '<p class="insight-note">本月行程没有待处理的未知地点。</p>';
+      const stamp=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+      return `<p class="insight-note">按本月行程起终点列出。缺少可信定位时，可选择已有地点，仅确认本次名称，不补写 GPS。</p>
+        <div class="tag-place-routes">${rows.map(({row,side,reason})=>{
+          const label=side==='start'?'起点':'终点';
+          const when=stamp.format(row.start_time??row.end_time);
+          return `<p><span>${when} · ${label} · ${reason}<br>${endpointLabel(row,'start')} → ${endpointLabel(row,'end')}</span>
+            ${button('修正'+label,'unknown-edit',false,`data-id="${esc(row.id)}" data-side="${side}"`)}</p>`;
+        }).join('')}</div>`;
+    }
     function placesView(){
       const stats=data?.place_statistics;if(!stats)return '';
+      const unknown=unknownEndpoints();
       const places=[...stats.places].sort((a,b)=>(b.departures+b.arrivals)-(a.departures+a.arrivals)||a.id.localeCompare(b.id));
       const regions=stats.name_regions||[],ids=new Set(regions.map(r=>r.id));
       const labels=regions.filter(r=>!ids.has(r.inherited_region_id)),children=new Map();
@@ -150,7 +175,8 @@
         <div class="tag-place-panel-header"><div><h3 id="tag-place-panel-title">地点统计与管理</h3><p class="insight-note">${esc(month)} · ${places.length} 个参考地点</p></div>${button('关闭地点面板','places-panel-close',false,'id="tag-places-panel-close" autofocus')}</div>
         <div class="tag-place-panel-body">
         ${status?`<p role="status" class="insight-note">${esc(status)}</p>`:''}${error?`<p role="alert" class="notice error">${esc(error)}</p>`:''}
-        <div class="insight-actions tag-place-panel-tabs" role="group" aria-label="地点分类">${[['places','本月地点'],['regions','已保存区域'],['routes','常见方向'],['pair','两地点统计'],['auto','自动标注规则']].map(([key,label])=>button(label,'places-panel-tab',false,`data-id="${key}" aria-pressed="${placesPanelTab===key}"`)).join('')}</div>
+        <div class="insight-actions tag-place-panel-tabs" role="group" aria-label="地点分类">${[['places','本月地点'],['unknown',`未知地点（${unknown.length}）`],['regions','已保存区域'],['routes','常见方向'],['pair','两地点统计'],['auto','自动标注规则']].map(([key,label])=>button(label,'places-panel-tab',false,`data-id="${key}" aria-pressed="${placesPanelTab===key}"`)).join('')}</div>
+        ${placesPanelTab==='unknown'?unknownView(unknown):''}
         <details class="tag-place-statistics-notes" ${placesPanelTab==='auto'?'hidden':''}><summary>统计说明 · 未知出发 ${stats.unknown_departures} 次 / 到达 ${stats.unknown_arrivals} 次</summary>
         <p class="insight-note">已命名区域内的起止点共用地点标签，历史与后续月份自动匹配；按点位圆心判断区域归属，圆心在多边形边界上也算范围内；圆心在外仅圆边重叠不归入。未命名点仍按固定中心 ${stats.radius_m} 米分组，不沿相邻点串联合并。使用起止三分钟内的可信采样，原始坐标保留。</p>
         <p class="insight-note">名称优先使用手动命名，其次按当前设置匹配家／公司，再采用已有可信地址。地址带“附近”，无法确认时保留编号；读取统计不会额外查询地址。</p>
@@ -642,8 +668,16 @@
       if(action==='tool-open'){if(['commute','comparison'].includes(id)){closePlacesMap();toolPanel=id;toolReturn=target.id;toolScroll=0;paint();}return true;}
       if(action==='tool-close'){closeToolPanel();return true;}
       if(action==='places-panel-open'){toolPanel=null;placesPanelShown=true;paint();return true;}
+      if(action==='unknown-edit'){
+        const row=data.events.find(r=>r.id===id);
+        if(!row)return true;
+        const date=new Date(row.end_time+8*3600000).toISOString().slice(0,10);
+        closePlacesPanel();
+        root.recallOpenDay(date,id,target.dataset.side);
+        return true;
+      }
       if(action==='places-panel-close'){closePlacesPanel();return true;}
-      if(action==='places-panel-tab'){if(['places','regions','routes','pair','auto'].includes(id)){placesPanelTab=id;placesPanelScroll=0;paint();node.querySelector(`[data-tag="places-panel-tab"][data-id="${id}"]`)?.focus({preventScroll:true});}return true;}
+      if(action==='places-panel-tab'){if(['places','unknown','regions','routes','pair','auto'].includes(id)){placesPanelTab=id;placesPanelScroll=0;paint();node.querySelector(`[data-tag="places-panel-tab"][data-id="${id}"]`)?.focus({preventScroll:true});}return true;}
       if(action==='place-name-edit'){openNameEditor(data.place_statistics.places.find(p=>p.id===id));return true;}
       if(action==='region-edit'){
         const regions=data.place_statistics.name_regions;
